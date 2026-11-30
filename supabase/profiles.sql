@@ -232,7 +232,7 @@ create table if not exists public.orders (
   shipping integer not null default 0,
   total integer not null default 0,
   status text not null default 'pending',
-  constraint orders_status_check check (status in ('pending', 'approved'))
+  constraint orders_status_check check (status in ('pending', 'approved', 'recorded'))
 );
 
 alter table public.orders enable row level security;
@@ -290,6 +290,19 @@ create policy orders_admin_approve
   to authenticated
   using (public.is_super_admin() and status = 'pending')
   with check (public.is_super_admin() and status = 'approved');
+
+-- 已建立的資料庫要把狀態檢查放寬，寄出完成通知後才能改成 recorded。
+alter table public.orders drop constraint if exists orders_status_check;
+alter table public.orders
+  add constraint orders_status_check check (status in ('pending', 'approved', 'recorded'));
+
+drop policy if exists orders_admin_record on public.orders;
+create policy orders_admin_record
+  on public.orders
+  for update
+  to authenticated
+  using (public.is_super_admin() and status = 'approved')
+  with check (public.is_super_admin() and status = 'recorded');
 
 -- 管理者改存貨、上傳新商品。訪客可以讀，不能改。
 create table if not exists public.catalog (

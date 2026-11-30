@@ -301,6 +301,36 @@ export async function approveOrder(id) {
   }
 }
 
+export async function recordOrderNotice(id) {
+  if (!isConfigured()) return { ok: false, code: "unconfigured", message: t("沒有接上 Supabase。") };
+  if (!profile || profile.role !== "super_admin") {
+    return { ok: false, code: "forbidden", message: t("只有管理者可以寄完成通知。") };
+  }
+  try {
+    const supabase = await sdk();
+    const { data, error } = await supabase
+      .from("orders")
+      .update({ status: "recorded" })
+      .eq("id", id)
+      .eq("status", "approved")
+      .select("id, status")
+      .maybeSingle();
+    if (error) {
+      const raw = `${error.message || ""} ${error.details || ""}`;
+      if (/check constraint|orders_status|row-level security|schema cache/i.test(raw)) {
+        return { ok: false, code: "sql", message: t("訂單紀錄還沒建立。請先在 Supabase 執行 profiles.sql。") };
+      }
+      return { ok: false, code: "auth", message: chineseAuthError(error) };
+    }
+    if (!data || data.status !== "recorded") {
+      return { ok: false, code: "sql", message: t("訂單紀錄還沒建立。請先在 Supabase 執行 profiles.sql。") };
+    }
+    return { ok: true };
+  } catch {
+    return { ok: false, code: "auth", message: t("連不上 Supabase，沒有改成訂單紀錄。") };
+  }
+}
+
 export async function setMemberTier(id, tier) {
   if (!isConfigured()) return { ok: false, code: "unconfigured", message: t("沒有接上 Supabase，會員等級沒有改成。") };
   if (!profile || profile.role !== "super_admin") {

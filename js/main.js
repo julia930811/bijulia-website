@@ -7,8 +7,8 @@ import {
   productsIn,
 } from "./data.js?v=25";
 import * as store from "./store.js?v=2";
-import * as auth from "./auth.js?v=14";
-import { t, tx, setLang, lang, productCopy, collectionCopy, shippingStory, bagLabel, pieceCount, shippingRemain } from "./lang.js?v=1";
+import * as auth from "./auth.js?v=15";
+import { t, tx, setLang, lang, productCopy, collectionCopy, shippingStory, bagLabel, pieceCount, shippingRemain } from "./lang.js?v=2";
 
 const page = document.body.dataset.page || "home";
 const slug = document.body.dataset.slug || new URLSearchParams(location.search).get("slug") || "";
@@ -1135,6 +1135,7 @@ function renderAccount() {
 
 let adminLoad = 0;
 let uploadedOutfits = [];
+let adminOrders = [];
 async function loadAdminLists() {
   const box = document.getElementById("admin-lists");
   if (!box) return;
@@ -1154,8 +1155,10 @@ async function loadAdminLists() {
   if (token !== adminLoad) return;
   const customers = result.rows.filter((row) => row.role !== "super_admin");
   const orderRows = orders.ok ? orders.rows : [];
+  adminOrders = orderRows;
   const waiting = orderRows.filter((row) => row.status === "pending");
   const approved = orderRows.filter((row) => row.status === "approved");
+  const recorded = orderRows.filter((row) => row.status === "recorded");
   const orderNote = orders.ok
     ? ""
     : `<p class="fine">${esc(orders.message || t("讀不到訂單。"))}</p>`;
@@ -1163,8 +1166,9 @@ async function loadAdminLists() {
   if (token !== adminLoad) return;
   if (outfits.ok) uploadedOutfits = outfits.rows;
   current.innerHTML = `
-    <section class="account-section"><h2>${t("待核准訂單")}</h2>${orderNote}${waiting.length ? "" : `<p class="fine">${t("目前沒有待核准的訂單。")}</p>`}${ordersTable(waiting, true)}</section>
-    <section class="account-section"><h2>${t("已核准訂單")}</h2>${ordersTable(approved, false)}</section>
+    <section class="account-section"><h2>${t("待核准訂單")}</h2>${orderNote}${waiting.length ? "" : `<p class="fine">${t("目前沒有待核准的訂單。")}</p>`}${ordersTable(waiting, "approve")}</section>
+    <section class="account-section"><h2>${t("已核准訂單")}</h2>${ordersTable(approved, "notice")}</section>
+    <section class="account-section"><h2>${t("訂單紀錄")}</h2>${ordersTable(recorded, "record")}</section>
     <section class="account-section"><h2>${t("顧客")}</h2><p class="fine">${t("直接改會員等級。一般顧客沒有優惠。一般會員是在社群分享商品後，下次免運。買過三次會變成高級，作品 9 折，而且免運。")}</p>${peopleTable(customers)}</section>
     <section class="account-section"><h2>${t("存貨")}</h2><p class="fine">${t("改數量後按儲存。0 就是售完。貼紙要分顏色填。按編輯，作品會出現在下面的新商品，可以改完再儲存。下架後商店不再顯示。")}</p>${stockTable()}</section>
     <section class="account-section" id="catalog-editor"><h2>${t("新商品")}</h2>
@@ -1219,8 +1223,9 @@ function outfitEditor() {
   </section>`;
 }
 
-function ordersTable(rows, approve) {
-  const head = `<tr><th>${t("時間")}</th><th>${t("姓名 / 電話")}</th><th>Gmail / 7-11</th><th>${t("作品")}</th><th>${t("合計")}</th><th>${approve ? t("核准") : t("通知")}</th></tr>`;
+function ordersTable(rows, mode) {
+  const actionHead = mode === "record" ? "" : `<th>${mode === "approve" ? t("核准") : t("通知")}</th>`;
+  const head = `<tr><th>${t("時間")}</th><th>${t("姓名 / 電話")}</th><th>Gmail / 7-11</th><th>${t("作品")}</th><th>${t("合計")}</th>${actionHead}</tr>`;
   const body = rows.length
     ? rows.map((row) => `<tr>
         <td>${formatWhen(row.created_at)}</td>
@@ -1228,11 +1233,13 @@ function ordersTable(rows, approve) {
         <td>${esc(row.gmail || "—")} / ${esc(row.store || "—")}</td>
         <td>${esc(orderItems(row.items))}</td>
         <td>${ntd(Number(row.total) || 0)}</td>
-        ${approve
+        ${mode === "approve"
           ? `<td><button class="btn" type="button" data-approve-order="${esc(row.id || "")}">${t("核准")}</button></td>`
-          : `<td><a class="btn" href="${esc(buildOrderNoticeUrl(row))}" target="_blank" rel="noopener">${t("寄完成通知")}</a></td>`}
+          : mode === "notice"
+            ? `<td><button class="btn" type="button" data-send-notice="${esc(row.id || "")}">${t("寄完成通知")}</button></td>`
+            : ""}
       </tr>`).join("")
-    : `<tr><td colspan="6">${t("沒有訂單")}</td></tr>`;
+    : `<tr><td colspan="${mode === "record" ? 5 : 6}">${t("沒有訂單")}</td></tr>`;
   return `<div class="account-table-wrap"><table class="account-table"><thead>${head}</thead><tbody>${body}</tbody></table></div>`;
 }
 
@@ -1462,6 +1469,25 @@ async function approveOrderRow(button) {
           `The order is approved. Please <a href="${esc(url)}" target="_blank" rel="noopener">open Gmail</a> and send the completion note to the customer.`
         );
   }
+  await loadAdminLists();
+}
+
+async function sendOrderNotice(button) {
+  const note = document.getElementById("admin-note");
+  const id = button.dataset.sendNotice || "";
+  const order = adminOrders.find((row) => row.id === id);
+  button.disabled = true;
+  const popup = window.open("", "_blank");
+  const result = await auth.recordOrderNotice(id);
+  const url = order ? buildOrderNoticeUrl(order) : "";
+  if (url) openOrderNotice(popup, url);
+  else if (popup && !popup.closed) popup.close();
+  if (!result.ok) {
+    if (note) note.textContent = result.message || t("沒有改成訂單紀錄。這筆訂單可能還沒核准。");
+    button.disabled = false;
+    return;
+  }
+  if (note) note.textContent = t("完成通知已打開。這筆訂單已放進訂單紀錄。");
   await loadAdminLists();
 }
 
@@ -1880,6 +1906,12 @@ function onClick(event) {
   if (approveOrder) {
     event.preventDefault();
     approveOrderRow(approveOrder);
+    return;
+  }
+  const noticeButton = event.target.closest("[data-send-notice]");
+  if (noticeButton) {
+    event.preventDefault();
+    sendOrderNotice(noticeButton);
     return;
   }
   if (event.target.closest("[data-logout]")) {
