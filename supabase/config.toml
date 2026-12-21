@@ -1,0 +1,6 @@
+project_id = "bypdrroxearangyyjvmn"
+
+# The site uses a publishable key, so the gateway JWT check is off.
+# The function itself rejects anyone who is not the signed-in admin.
+[functions.send-order-confirmation]
+verify_jwt = false

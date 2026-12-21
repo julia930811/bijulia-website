@@ -7,8 +7,10 @@ import {
   productsIn,
 } from "./data.js?v=25";
 import * as store from "./store.js?v=2";
-import * as auth from "./auth.js?v=15";
-import { t, tx, setLang, lang, productCopy, collectionCopy, shippingStory, bagLabel, pieceCount, shippingRemain } from "./lang.js?v=2";
+import * as auth from "./auth.js?v=17";
+import { t, tx, setLang, lang, productCopy, collectionCopy, shippingStory, bagLabel, pieceCount, shippingRemain } from "./lang.js?v=6";
+import { currencies, convertTwd, currencyCode, fxState, onFx, setCurrency, startFx } from "./fx.js?v=2";
+import { analyze, presetRange } from "./overview.js?v=1";
 
 const page = document.body.dataset.page || "home";
 const slug = document.body.dataset.slug || new URLSearchParams(location.search).get("slug") || "";
@@ -38,6 +40,49 @@ function priceText(product, qty = 1) {
   const amount = product.price * qty;
   if (product.currency === "TWD") return `NT$${amount.toLocaleString("en-US")}`;
   return money(amount);
+}
+
+const currencyMarks = {
+  USD: "US$",
+  EUR: "€",
+  JPY: "¥",
+  HKD: "HK$",
+  CNY: "CN¥",
+  GBP: "£",
+  SGD: "S$",
+  AUD: "A$",
+  KRW: "₩",
+};
+
+function stickerPrice(product, qty = 1) {
+  const amount = Number(product.price) * qty;
+  const base = priceText(product, qty);
+  if (!product || product.currency !== "TWD" || (page !== "shop" && page !== "product")) return base;
+  const converted = convertTwd(amount);
+  if (!converted) return base;
+  const digits = converted.code === "JPY" || converted.code === "KRW" ? 0 : 2;
+  const text = converted.amount.toLocaleString("en-US", { minimumFractionDigits: digits, maximumFractionDigits: digits });
+  return `${currencyMarks[converted.code] || ""}${text}`;
+}
+
+function fxStatusText() {
+  const snap = fxState();
+  const time = snap.updatedAt
+    ? new Date(snap.updatedAt).toLocaleString(lang === "en" ? "en-GB" : "zh-Hant", {
+      month: "numeric",
+      day: "numeric",
+      hour: "2-digit",
+      minute: "2-digit",
+      hour12: false,
+    })
+    : "";
+  if (snap.status === "error") {
+    return time
+      ? tx(`參考匯率沒有更新。顯示 ${time} 的匯率。`, `The reference rate could not be updated. Showing the ${time} rate.`)
+      : t("參考匯率沒有更新。");
+  }
+  if (!time || snap.status === "loading") return t("參考匯率更新中");
+  return tx(`即時參考匯率，更新於 ${time}`, `Reference rate, updated ${time}`);
 }
 
 function iconSearch() {
@@ -269,7 +314,7 @@ function card(product) {
       </div>
       <div class="card-info">
         <a class="card-name${product.category === "necklace" ? " is-taipei" : ""}" href="${productHref(product)}">${esc(product.name)}</a>
-        <p class="card-price">${priceText(product)}</p>
+        <p class="card-price">${stickerPrice(product)}</p>
         ${product.soldOut ? `<a class="card-restock" href="${productHref(product, "#restock")}">${t("補貨後通知")}</a>` : ""}
         ${product.colors ? `<p class="fine">${product.colors.map((color) => esc(color.soldOut ? tx(`${color.name} 售完`, `${color.name} sold out`) : color.name)).join(" · ")}</p>` : ""}
         ${product.unit ? `<p class="fine">${esc(product.unit)}</p>` : ""}
@@ -571,14 +616,22 @@ function renderShop() {
           <h1 class="page-title">${shopTitle(title)}</h1>
           ${lede ? `<p class="fine">${esc(lede)}</p>` : ""}
         </div>
-        <label class="sort">${t("排序")}
-          <select data-sort aria-label="${t("排序作品")}">
-            <option value="featured"${sort === "featured" ? " selected" : ""}>${t("精選")}</option>
-            <option value="price-asc"${sort === "price-asc" ? " selected" : ""}>${t("價格由低到高")}</option>
-            <option value="price-desc"${sort === "price-desc" ? " selected" : ""}>${t("價格由高到低")}</option>
-            <option value="name"${sort === "name" ? " selected" : ""}>${t("名稱")}</option>
-          </select>
-        </label>
+        <div class="shop-controls">
+          <label class="sort">${t("幣別")}
+            <select data-currency aria-label="${t("幣別")}">
+              ${currencies.map((code) => `<option value="${code}"${code === currencyCode() ? " selected" : ""}>${code}</option>`).join("")}
+            </select>
+          </label>
+          <label class="sort">${t("排序")}
+            <select data-sort aria-label="${t("排序作品")}">
+              <option value="featured"${sort === "featured" ? " selected" : ""}>${t("精選")}</option>
+              <option value="price-asc"${sort === "price-asc" ? " selected" : ""}>${t("價格由低到高")}</option>
+              <option value="price-desc"${sort === "price-desc" ? " selected" : ""}>${t("價格由高到低")}</option>
+              <option value="name"${sort === "name" ? " selected" : ""}>${t("名稱")}</option>
+            </select>
+          </label>
+          <p class="fx-status is-${fxState().status}" role="status" aria-live="polite">${esc(fxStatusText())}</p>
+        </div>
       </div>
       <div class="filters" role="tablist" aria-label="Filter shop">
         ${filterOptions.map(([value, label]) => `
@@ -672,7 +725,7 @@ function renderProduct() {
         <div class="pdp-info">
           <p class="kicker">${esc(collection ? collection.name : "")}</p>
           <h1 class="${product.category === "necklace" ? "is-taipei" : ""}">${esc(product.name)}</h1>
-          <p class="price">${priceText(product)}</p>
+          <p class="price">${stickerPrice(product)}</p>
           ${product.unit ? `<p class="fine">${esc(product.unit)}</p>` : ""}
           <div class="desc-wrap">
             <p class="desc">${esc(product.description)}</p>
@@ -1058,20 +1111,244 @@ function renderAdmin(profile) {
       <h1 class="page-title">${t("核准訂單")}</h1>
       ${accountSwitch("admin")}
       ${configBanner()}
-      <p class="account-copy">${t("顧客註冊後就是顧客，不用驗證信箱，也不用核准帳號。管理者只核准訂單，也可以調整會員等級、修改存貨，以及上傳新商品。一般顧客沒有會員優惠。一般會員在社群分享商品後，下次免運。高級會員是買過三次的客人，作品 9 折，而且免運。")}${esc(site.email)}${t(" 註冊後就是管理者。不會寄信給賣家。核准訂單後會打開 Gmail，把訂單完成通知寄給顧客。")}</p>
+      <p class="account-copy">${t("顧客註冊後就是顧客，不用驗證信箱，也不用核准帳號。管理者只核准訂單，也可以調整會員等級、修改存貨，以及上傳新商品。一般顧客沒有會員優惠。一般會員在社群分享商品後，下次免運。高級會員是買過三次的客人，作品 9 折，而且免運。")}${esc(site.email)}${t(" 註冊後就是管理者。不會寄信給賣家。核准訂單後會自動寄確認信給顧客，並放進訂單紀錄。")}</p>
       <p class="fine">${t("現在沒有管理者登入，所以沒有訂單。")}</p>
     </div>`;
   }
   return `<div class="page">
     ${crumbs([{ href: "/", label: "Home" }, { label: t("核准") }])}
     <h1 class="page-title">${t("核准訂單")}</h1>
+    ${studioNav("orders")}
     ${configBanner()}
-    <p class="account-copy">${t("顧客註冊後就是顧客，不用驗證信箱，也不用核准帳號。管理者只核准訂單。待核准的訂單列在下面，核准後才成立，並打開 Gmail 把訂單完成通知寄給顧客。顧客名單裡可以直接改會員等級。下面也可以改存貨，或上傳一張照片加上新商品。不會寄信給賣家。")}</p>
+    <p class="account-copy">${t("顧客註冊後就是顧客，不用驗證信箱，也不用核准帳號。管理者只核准訂單。待核准的訂單列在下面，核准後才成立，並自動寄確認信到顧客的 Gmail，然後放進訂單紀錄。顧客名單裡可以直接改會員等級。下面也可以改存貨，或上傳一張照片加上新商品。不會寄信給賣家。")}</p>
     <p class="fine">${t("登入身分：")}${esc(profile.email || "")}${t("，管理者。")}</p>
     <p class="form-note fine" id="admin-note" role="status"></p>
     <div id="admin-lists"><p class="fine">${t("讀取中。")}</p></div>
     ${logoutButton()}
   </div>`;
+}
+
+function studioNav(current) {
+  const link = (key, href, label) => `<a href="${href}"${current === key ? ' class="is-on" aria-current="page"' : ""}>${label}</a>`;
+  return `<nav class="account-switch" aria-label="${t("後台")}">
+    ${link("orders", "/account/?view=admin", t("核准訂單"))}
+    ${link("overview", "/account/?view=overview", t("總覽"))}
+  </nav>`;
+}
+
+const overviewState = { preset: "month", start: "", end: "", error: "", loadedAt: 0, rows: [] };
+
+function syncOverviewRange() {
+  if (overviewState.preset === "custom") return;
+  const range = presetRange(overviewState.preset);
+  overviewState.start = range.start;
+  overviewState.end = range.end;
+}
+
+function categoryName(key) {
+  if (key === "necklace") return t("項鍊分類");
+  if (key === "sticker") return t("貼紙分類");
+  if (key === "uncategorized") return t("未分類");
+  return key;
+}
+
+function statusName(key) {
+  if (key === "pending") return t("待審核");
+  if (key === "recorded") return t("訂單紀錄");
+  return t("已核准");
+}
+
+function soldOutNames() {
+  return products.filter((product) => {
+    if (product.unlisted) return false;
+    if (product.colors && product.colors.length && product.colors.every((color) => Number.isInteger(color.stock))) {
+      return product.colors.every((color) => color.stock === 0);
+    }
+    if (Number.isInteger(product.stock)) return product.stock === 0;
+    return Boolean(product.soldOut);
+  }).map((product) => product.name);
+}
+
+function chartEmpty(message) {
+  return `<p class="fine">${esc(message)}</p>`;
+}
+
+function barChart(rows) {
+  if (!rows.length || rows.every((row) => !row.amount)) return chartEmpty(t("這個範圍沒有已核准的銷售。"));
+  const width = 640;
+  const height = 280;
+  const pad = { l: 64, r: 12, t: 16, b: 52 };
+  const max = Math.max(...rows.map((row) => row.amount), 1);
+  const innerW = width - pad.l - pad.r;
+  const innerH = height - pad.t - pad.b;
+  const gap = 18;
+  const barW = (innerW - gap * (rows.length - 1)) / rows.length;
+  const guides = [0, 0.5, 1].map((part) => {
+    const y = pad.t + innerH - part * innerH;
+    return `<line x1="${pad.l}" y1="${y}" x2="${width - pad.r}" y2="${y}" stroke="#e6e6e6"></line><text x="${pad.l - 8}" y="${y + 4}" text-anchor="end" font-size="11" fill="#777">${Math.round(max * part).toLocaleString("en-US")}</text>`;
+  }).join("");
+  const bars = rows.map((row, index) => {
+    const h = Math.max(0, (row.amount / max) * innerH);
+    const x = pad.l + index * (barW + gap);
+    const y = pad.t + innerH - h;
+    const label = categoryName(row.category);
+    return `<g><title>${esc(label)} ${esc(ntd(row.amount))}</title><rect x="${x.toFixed(1)}" y="${y.toFixed(1)}" width="${barW.toFixed(1)}" height="${h.toFixed(1)}" fill="#111"></rect><text x="${(x + barW / 2).toFixed(1)}" y="${height - 20}" text-anchor="middle" font-size="12" fill="#111">${esc(label)}</text></g>`;
+  }).join("");
+  return `<svg class="chart" viewBox="0 0 ${width} ${height}" role="img">${guides}${bars}</svg>`;
+}
+
+function pieChart(slices) {
+  const total = slices.reduce((sum, slice) => sum + slice.count, 0);
+  if (!total) return chartEmpty(t("這個範圍沒有訂單。"));
+  const colors = { pending: "#111111", approved: "#7a7a7a", recorded: "#d4d4d4" };
+  let angle = -Math.PI / 2;
+  const paths = slices.map((slice) => {
+    if (!slice.count) return "";
+    const portion = slice.count / total;
+    if (portion >= 0.999) {
+      return `<circle cx="110" cy="110" r="88" fill="${colors[slice.key]}"><title>${esc(statusName(slice.key))} ${slice.count} (100%)</title></circle>`;
+    }
+    const next = angle + portion * Math.PI * 2;
+    const arc = (value) => `${(110 + 88 * Math.cos(value)).toFixed(2)} ${(110 + 88 * Math.sin(value)).toFixed(2)}`;
+    const d = `M 110 110 L ${arc(angle)} A 88 88 0 ${portion > 0.5 ? 1 : 0} 1 ${arc(next)} Z`;
+    const path = `<path d="${d}" fill="${colors[slice.key]}"><title>${esc(statusName(slice.key))} ${slice.count} (${Math.round(portion * 100)}%)</title></path>`;
+    angle = next;
+    return path;
+  }).join("");
+  const legend = slices.map((slice) => `<li><i style="background:${colors[slice.key]}"></i>${esc(statusName(slice.key))} ${slice.count}</li>`).join("");
+  return `<div class="pie-wrap"><svg class="chart pie" viewBox="0 0 220 220" role="img">${paths}</svg><ul class="chart-legend">${legend}</ul></div>`;
+}
+
+function lineChart(points) {
+  if (!points.length || points.every((point) => !point.amount)) return chartEmpty(t("這個範圍沒有已核准的銷售。"));
+  const width = 640;
+  const height = 260;
+  const pad = { l: 64, r: 16, t: 16, b: 36 };
+  const max = Math.max(...points.map((point) => point.amount), 1);
+  const innerW = width - pad.l - pad.r;
+  const innerH = height - pad.t - pad.b;
+  const step = points.length > 1 ? innerW / (points.length - 1) : 0;
+  const coords = points.map((point, index) => {
+    const x = pad.l + index * step;
+    const y = pad.t + innerH - (point.amount / max) * innerH;
+    return { ...point, x, y };
+  });
+  const d = coords.map((point, index) => `${index ? "L" : "M"} ${point.x.toFixed(1)} ${point.y.toFixed(1)}`).join(" ");
+  const guides = [0, 0.5, 1].map((part) => {
+    const y = pad.t + innerH - part * innerH;
+    return `<line x1="${pad.l}" y1="${y}" x2="${width - pad.r}" y2="${y}" stroke="#e6e6e6"></line><text x="${pad.l - 8}" y="${y + 4}" text-anchor="end" font-size="11" fill="#777">${Math.round(max * part).toLocaleString("en-US")}</text>`;
+  }).join("");
+  const dots = coords.map((point) => `<circle cx="${point.x.toFixed(1)}" cy="${point.y.toFixed(1)}" r="3" fill="#111"><title>${esc(point.day)} ${esc(ntd(point.amount))}</title></circle>`).join("");
+  const first = coords[0];
+  const last = coords[coords.length - 1];
+  const labels = `<text x="${first.x.toFixed(1)}" y="${height - 10}" font-size="11" fill="#777">${esc(first.day.slice(5))}</text><text x="${last.x.toFixed(1)}" y="${height - 10}" text-anchor="end" font-size="11" fill="#777">${esc(last.day.slice(5))}</text>`;
+  return `<svg class="chart" viewBox="0 0 ${width} ${height}" role="img">${guides}<path d="${d}" fill="none" stroke="#111" stroke-width="1.5"></path>${dots}${labels}</svg>`;
+}
+
+function overviewBody(report) {
+  const updated = overviewState.loadedAt
+    ? new Date(overviewState.loadedAt).toLocaleString(lang === "en" ? "en-GB" : "zh-Hant", { timeZone: "Asia/Taipei", hour12: false })
+    : "—";
+  const kpis = [
+    [t("總銷售額"), ntd(report.sales), t("已核准訂單的商品金額加總，不含運費，依核准日期篩選。")],
+    [t("已核准訂單數"), String(report.approvedCount), t("每張已核准訂單只算一次，依核准日期篩選。")],
+    [t("平均訂單金額"), ntd(report.average), t("總銷售額除以已核准訂單數。沒有訂單時是 NT$0。")],
+    [t("待審核訂單"), String(report.pendingCount), t("仍在等待核准的訂單，依訂單建立日期篩選。")],
+  ];
+  const skipped = report.skipped
+    ? `<p class="fine">${esc(tx(`${report.skipped} 筆已核准訂單沒有核准時間，所以沒有算進銷售。`, `${report.skipped} approved orders have no approval time, so they are not included in sales.`))}</p>`
+    : "";
+  const categoryNote = report.usedCurrentCategory
+    ? `<p class="fine">${t("較早的訂單沒有存分類。那些品項暫時用作品現在的分類。")}</p>`
+    : "";
+  const alerts = [];
+  if (report.waiting) alerts.push(tx(`${report.waiting} 筆訂單等待核准。`, `${report.waiting} ${report.waiting === 1 ? "order is" : "orders are"} waiting for approval.`));
+  soldOutNames().forEach((name) => alerts.push(tx(`${name} 已售完。`, `${name} is sold out.`)));
+  const alertHtml = alerts.length
+    ? `<ul class="alert-list">${alerts.map((item) => `<li>${esc(item)}</li>`).join("")}</ul>`
+    : `<p class="fine">${t("目前沒有需要處理的事。")}</p>`;
+  return `${skipped}
+    <div class="kpi-grid">
+      ${kpis.map(([label, value, note]) => `<article class="kpi"><span>${esc(label)}</span><strong title="${esc(note)}">${esc(value)}</strong><p class="fine">${esc(note)}</p></article>`).join("")}
+    </div>
+    <section class="chart-block"><h2>${t("分類銷售")}</h2><p class="fine">${t("比較各分類的銷售，看出賣得最多的一類。金額用下單時存下的價格，不含運費。")}</p>${categoryNote}${barChart(report.categories)}</section>
+    <section class="chart-block"><h2>${t("訂單狀態")}</h2><p class="fine">${t("這個範圍裡待審核、已核准、訂單紀錄的數量和比例。")}</p>${pieChart(report.statusSlices)}</section>
+    <section class="chart-block"><h2>${t("銷售趨勢")}</h2><p class="fine">${t("依台北時間的核准日，把不含運費的銷售連成一天一天。")}</p>${lineChart(report.trend)}</section>
+    <section class="chart-block"><h2>${t("需要處理")}</h2><p class="fine">${t("現在工作室要處理的事，不受上面的日期限制。")}</p>${alertHtml}</section>
+    <p class="fine overview-updated">${t("最後更新")} ${esc(updated)}</p>`;
+}
+
+function renderOverview(profile) {
+  syncOverviewRange();
+  const presets = [
+    ["today", t("今天")],
+    ["7", t("近 7 天")],
+    ["30", t("近 30 天")],
+    ["month", t("本月")],
+    ["all", t("全部時間")],
+  ];
+  const body = profile
+    ? `<div id="overview-body"><p class="fine">${t("讀取中。")}</p></div>`
+    : `<p class="fine">${t("現在沒有管理者登入，所以沒有訂單。")}</p>`;
+  return `<div class="page overview">
+    ${crumbs([{ href: "/", label: "Home" }, { label: t("總覽") }])}
+    <h1 class="page-title">${t("營運數據")}</h1>
+    <p class="overview-kicker">${t("銷售與營運分析")}</p>
+    ${profile ? studioNav("overview") : ""}
+    ${configBanner()}
+    <form class="overview-filter" id="overview-filter">
+      <label>${t("開始日期")}<input id="overview-start" name="start" type="date" value="${esc(overviewState.start)}"></label>
+      <label>${t("結束日期")}<input id="overview-end" name="end" type="date" value="${esc(overviewState.end)}"></label>
+      <button class="btn" type="submit">${t("套用篩選")}</button>
+      <button class="btn" type="button" data-overview="reset">${t("重設篩選")}</button>
+    </form>
+    <p class="form-note fine" id="overview-error" role="alert">${overviewState.error === "range" ? esc(t("開始日期要早於結束日期。")) : ""}</p>
+    <div class="overview-presets">
+      ${presets.map(([key, label]) => `<button type="button" data-overview="${key}"${overviewState.preset === key ? ' class="is-on"' : ""}>${label}</button>`).join("")}
+    </div>
+    ${body}
+  </div>`;
+}
+
+let overviewLoad = 0;
+async function loadOverview() {
+  const box = document.getElementById("overview-body");
+  if (!box) return;
+  const token = ++overviewLoad;
+  const orders = await auth.listOrders();
+  if (token !== overviewLoad) return;
+  const current = document.getElementById("overview-body");
+  if (!current) return;
+  if (!orders.ok) {
+    current.innerHTML = `<p class="fine">${esc(orders.message || t("讀不到訂單。"))}</p>`;
+    return;
+  }
+  overviewState.rows = orders.rows;
+  overviewState.loadedAt = Date.now();
+  paintOverview();
+}
+
+function paintOverview() {
+  const box = document.getElementById("overview-body");
+  if (!box) return;
+  const report = analyze(overviewState.rows, overviewState, products);
+  box.innerHTML = overviewBody(report);
+}
+
+function applyOverviewDates(start, end, preset) {
+  if (start && end && start > end) {
+    overviewState.error = "range";
+    overviewState.preset = "custom";
+    const note = document.getElementById("overview-error");
+    if (note) note.textContent = t("開始日期要早於結束日期。");
+    return;
+  }
+  overviewState.error = "";
+  overviewState.start = start;
+  overviewState.end = end;
+  overviewState.preset = preset;
+  renderMain();
+  refreshChrome();
 }
 
 function tierSentence(profile) {
@@ -1105,6 +1382,10 @@ function renderAccount() {
   const profile = auth.getProfile();
   const session = auth.getSession();
   if (profile?.role === "super_admin") {
+    if (params().get("view") === "overview") {
+      document.title = t("營運數據 — BiJulia");
+      return renderOverview(profile);
+    }
     document.title = t("核准訂單 — BiJulia");
     return renderAdmin(profile);
   }
@@ -1121,6 +1402,10 @@ function renderAccount() {
     return renderSignedInWithoutProfile();
   }
   const view = accountView();
+  if (params().get("view") === "overview") {
+    document.title = t("營運數據 — BiJulia");
+    return renderOverview(null);
+  }
   if (view === "admin") {
     document.title = t("核准訂單 — BiJulia");
     return renderAdmin(null);
@@ -1236,7 +1521,7 @@ function ordersTable(rows, mode) {
         ${mode === "approve"
           ? `<td><button class="btn" type="button" data-approve-order="${esc(row.id || "")}">${t("核准")}</button></td>`
           : mode === "notice"
-            ? `<td><button class="btn" type="button" data-send-notice="${esc(row.id || "")}">${t("寄完成通知")}</button></td>`
+            ? `<td><button class="btn" type="button" data-send-notice="${esc(row.id || "")}">${t("再寄確認信")}</button></td>`
             : ""}
       </tr>`).join("")
     : `<tr><td colspan="${mode === "record" ? 5 : 6}">${t("沒有訂單")}</td></tr>`;
@@ -1400,57 +1685,25 @@ function orderItems(items) {
   return items.map((item) => `${item.name || t("作品")} × ${item.qty || 1}`).join(tx("、", ", "));
 }
 
-function buildOrderNoticeUrl(order) {
-  const items = orderItems(order && order.items);
-  const shipping = Number(order && order.shipping) || 0;
-  const name = (order && order.name) || "";
-  const body = (lang === "en"
-    ? [
-        `Hello ${name},`,
-        "",
-        "Your BiJulia order is complete.",
-        "",
-        `Pieces: ${items === "—" ? "" : items}`,
-        `7-Eleven: ${(order && order.store) || ""}`,
-        `Total: ${ntd(Number(order && order.total) || 0)}`,
-        shipping ? `Shipping: ${ntd(shipping)}` : "Shipping: free",
-      ]
-    : [
-        `${name} 你好，`,
-        "",
-        t("你的 BiJulia 訂單已經完成。"),
-        "",
-        `作品：${items === "—" ? "" : items}`,
-        `7-11：${(order && order.store) || ""}`,
-        `合計：${ntd(Number(order && order.total) || 0)}`,
-        shipping ? `運費：${ntd(shipping)}` : t("運費：免運"),
-      ]).join("\n");
-  const query = new URLSearchParams({
-    view: "cm",
-    fs: "1",
-    to: String((order && order.gmail) || "").trim(),
-    su: lang === "en" ? "BiJulia order complete" : t("BiJulia 訂單完成"),
-    body,
-  });
-  return `https://mail.google.com/mail/?${query.toString()}`;
-}
-
-function openOrderNotice(popup, url) {
-  if (popup && !popup.closed) {
-    popup.location.href = url;
-    return true;
-  }
-  const opened = window.open(url, "_blank", "noopener");
-  return Boolean(opened);
+function confirmationNote(code) {
+  const notes = {
+    offline: t("確認信功能還沒接上。請在 Supabase 設定 RESEND_API_KEY，並部署 send-order-confirmation。"),
+    unconfigured: t("確認信功能還沒接上。請在 Supabase 設定 RESEND_API_KEY，並部署 send-order-confirmation。"),
+    from: t("寄件地址還沒設定。請在 Supabase 設定 RESEND_FROM，使用已在 Resend 驗證的寄件網域。"),
+    forbidden: t("只有管理者可以寄確認信。"),
+    "not-approved": t("這筆訂單還沒核准，沒有寄信。"),
+    missing: t("沒有這筆訂單，沒有寄信。"),
+    "no-address": t("顧客沒有 Gmail，沒有寄信。"),
+    resend: t("確認信沒有寄出。請確認 Resend 的寄件網域已經驗證。"),
+  };
+  return notes[code] || t("確認信沒有寄出。");
 }
 
 async function approveOrderRow(button) {
   const note = document.getElementById("admin-note");
   button.disabled = true;
-  const popup = window.open("", "_blank");
   const result = await auth.approveOrder(button.dataset.approveOrder);
   if (!result.ok) {
-    if (popup && !popup.closed) popup.close();
     if (note) {
       note.textContent = result.code === "unconfigured"
         ? t("沒有接上 Supabase，訂單沒有核准。")
@@ -1459,35 +1712,39 @@ async function approveOrderRow(button) {
     button.disabled = false;
     return;
   }
-  const url = buildOrderNoticeUrl(result.order || {});
-  const opened = openOrderNotice(popup, url);
-  if (note) {
-    note.innerHTML = opened
-      ? t("訂單已核准。已打開給顧客的 Gmail，請寄出訂單完成通知。")
-      : tx(
-          `訂單已核准。請<a href="${esc(url)}" target="_blank" rel="noopener">${t("打開 Gmail")}</a>，寄出訂單完成通知給顧客。`,
-          `The order is approved. Please <a href="${esc(url)}" target="_blank" rel="noopener">open Gmail</a> and send the completion note to the customer.`
-        );
+  const mailed = await auth.sendOrderConfirmation(result.order.id);
+  if (!mailed.ok) {
+    if (note) note.textContent = `${t("訂單已核准，確認信沒有寄出。這筆訂單留在已核准，可以再寄。")} ${confirmationNote(mailed.code)}`;
+    await loadAdminLists();
+    return;
   }
+  const recorded = await auth.recordOrderNotice(result.order.id);
+  if (!recorded.ok) {
+    if (note) note.textContent = t("確認信已寄出。訂單紀錄還沒建立。請先在 Supabase 執行 profiles.sql。不要再按，以免寄第二次。");
+    await loadAdminLists();
+    return;
+  }
+  if (note) note.textContent = t("訂單已核准。確認信已寄給顧客，這筆訂單已放進訂單紀錄。");
   await loadAdminLists();
 }
 
 async function sendOrderNotice(button) {
   const note = document.getElementById("admin-note");
   const id = button.dataset.sendNotice || "";
-  const order = adminOrders.find((row) => row.id === id);
   button.disabled = true;
-  const popup = window.open("", "_blank");
-  const result = await auth.recordOrderNotice(id);
-  const url = order ? buildOrderNoticeUrl(order) : "";
-  if (url) openOrderNotice(popup, url);
-  else if (popup && !popup.closed) popup.close();
-  if (!result.ok) {
-    if (note) note.textContent = result.message || t("沒有改成訂單紀錄。這筆訂單可能還沒核准。");
+  const mailed = await auth.sendOrderConfirmation(id);
+  if (!mailed.ok) {
+    if (note) note.textContent = confirmationNote(mailed.code);
     button.disabled = false;
     return;
   }
-  if (note) note.textContent = t("完成通知已打開。這筆訂單已放進訂單紀錄。");
+  const recorded = await auth.recordOrderNotice(id);
+  if (!recorded.ok) {
+    if (note) note.textContent = t("確認信已寄出。訂單紀錄還沒建立。請先在 Supabase 執行 profiles.sql。不要再按，以免寄第二次。");
+    button.disabled = false;
+    return;
+  }
+  if (note) note.textContent = t("確認信已寄給顧客。這筆訂單已放進訂單紀錄。");
   await loadAdminLists();
 }
 
@@ -1559,13 +1816,17 @@ function renderMain() {
     account: t("帳戶 — BiJulia"),
   };
   if (titles[page]) document.title = titles[page];
+  if (!root) return;
   root.innerHTML = (views[page] || renderNotFound)();
   const video = root.querySelector("video");
   if (video) {
     video.muted = true;
     video.play().catch(() => {});
   }
-  if (page === "account" && auth.getProfile()?.role === "super_admin") loadAdminLists();
+  if (page === "account" && auth.getProfile()?.role === "super_admin") {
+    loadAdminLists();
+    loadOverview();
+  }
   syncAccountLogin();
 }
 
@@ -1805,7 +2066,7 @@ function renderSearch(query) {
     <a class="search-hit" href="${productHref(item)}">
       <img src="${item.image}" alt="" class="${fitClass(item)}">
       <strong class="${item.category === "necklace" ? "is-taipei" : ""}">${esc(item.name)}</strong>
-      <span>${priceText(item)}</span>
+      <span>${page === "shop" || page === "product" ? stickerPrice(item) : priceText(item)}</span>
     </a>
   `).join("");
   const empty = query.trim() && !list.length ? `<p class="fine">${t("試試玫瑰、珍珠、蕾絲或貝殼。")}</p>` : "";
@@ -1823,6 +2084,7 @@ function orderSnapshot(data) {
       qty: item.qty,
       price: product.price * item.qty,
       currency: product.currency,
+      category: product.category || "",
     };
   }).filter(Boolean);
   const sums = totals();
@@ -1912,6 +2174,19 @@ function onClick(event) {
   if (noticeButton) {
     event.preventDefault();
     sendOrderNotice(noticeButton);
+    return;
+  }
+  const overviewButton = event.target.closest("[data-overview]");
+  if (overviewButton) {
+    event.preventDefault();
+    const action = overviewButton.getAttribute("data-overview");
+    if (action === "reset") {
+      overviewState.preset = "month";
+      applyOverviewDates(presetRange("month").start, presetRange("month").end, "month");
+      return;
+    }
+    const range = presetRange(action);
+    applyOverviewDates(range.start, range.end, action);
     return;
   }
   if (event.target.closest("[data-logout]")) {
@@ -2299,6 +2574,12 @@ async function uploadProduct(form) {
 }
 
 async function onSubmit(event) {
+  if (event.target.id === "overview-filter") {
+    event.preventDefault();
+    const data = new FormData(event.target);
+    applyOverviewDates(String(data.get("start") || ""), String(data.get("end") || ""), "custom");
+    return;
+  }
   if (event.target.id === "catalog-form") {
     event.preventDefault();
     const slug = String(new FormData(event.target).get("slug") || "").trim();
@@ -2452,6 +2733,10 @@ async function onSubmit(event) {
 }
 
 function onChange(event) {
+  if (event.target.matches("[data-currency]")) {
+    setCurrency(event.target.value);
+    return;
+  }
   if (!event.target.matches("[data-sort]")) return;
   const url = new URL(location.href);
   const value = event.target.value;
@@ -2590,6 +2875,12 @@ function rebuildPage() {
 
 function boot() {
   setLang(lang);
+  onFx(() => {
+    if (page !== "shop" && !(page === "product" && currencyCode() !== "TWD")) return;
+    renderMain();
+    bindColorSwipes();
+  });
+  startFx();
   document.body.insertAdjacentHTML("afterbegin", shell());
   renderMain();
   bindLooks();

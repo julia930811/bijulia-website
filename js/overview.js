@@ -1,0 +1,144 @@
+const TAIPEI = "Asia/Taipei";
+
+export function taipeiDay(time) {
+  const date = new Date(time);
+  if (Number.isNaN(date.getTime())) return "";
+  return new Intl.DateTimeFormat("en-CA", {
+    timeZone: TAIPEI,
+    year: "numeric",
+    month: "2-digit",
+    day: "2-digit",
+  }).format(date);
+}
+
+export function shiftDay(iso, days) {
+  const time = Date.parse(`${iso}T00:00:00+08:00`);
+  if (Number.isNaN(time)) return "";
+  return taipeiDay(time + days * 86400000);
+}
+
+export function monthRange(now = new Date()) {
+  const today = taipeiDay(now.getTime());
+  const [year, month] = today.split("-").map(Number);
+  const start = `${year}-${String(month).padStart(2, "0")}-01`;
+  const next = month === 12
+    ? `${year + 1}-01-01`
+    : `${year}-${String(month + 1).padStart(2, "0")}-01`;
+  const end = taipeiDay(Date.parse(`${next}T00:00:00+08:00`) - 86400000);
+  return { start, end };
+}
+
+export function presetRange(preset, now = new Date()) {
+  const today = taipeiDay(now.getTime());
+  if (preset === "today") return { start: today, end: today };
+  if (preset === "7") return { start: shiftDay(today, -6), end: today };
+  if (preset === "30") return { start: shiftDay(today, -29), end: today };
+  if (preset === "all") return { start: "", end: "" };
+  return monthRange(now);
+}
+
+function within(iso, start, end) {
+  const day = taipeiDay(iso);
+  if (!day) return false;
+  if (start && day < start) return false;
+  if (end && day > end) return false;
+  return true;
+}
+
+function eachDay(start, end) {
+  const days = [];
+  if (!start || !end || start > end) return days;
+  let cursor = Date.parse(`${start}T00:00:00+08:00`);
+  const last = Date.parse(`${end}T00:00:00+08:00`);
+  while (cursor <= last && days.length < 800) {
+    days.push(taipeiDay(cursor));
+    cursor += 86400000;
+  }
+  return days;
+}
+
+function lineAmount(item) {
+  const amount = Number(item && item.price);
+  return Number.isFinite(amount) ? amount : 0;
+}
+
+function categoryOf(item, products) {
+  const saved = item && item.category ? String(item.category) : "";
+  if (saved) return { category: saved, current: false };
+  const product = products.find((row) => row.slug === item.slug);
+  if (product && product.category) return { category: String(product.category), current: true };
+  return { category: "uncategorized", current: false };
+}
+
+function approved(order) {
+  return order.status === "approved" || order.status === "recorded";
+}
+
+export function analyze(orders, range, products) {
+  const rows = Array.isArray(orders) ? orders : [];
+  const list = Array.isArray(products) ? products : [];
+  const start = range.start || "";
+  const end = range.end || "";
+  const salesOrders = [];
+  let skipped = 0;
+  rows.forEach((order) => {
+    if (!approved(order)) return;
+    if (!order.approved_at) {
+      skipped += 1;
+      return;
+    }
+    if (within(order.approved_at, start, end)) salesOrders.push(order);
+  });
+  let sales = 0;
+  const byCategory = new Map();
+  list.forEach((product) => {
+    if (product.category) byCategory.set(String(product.category), 0);
+  });
+  let usedCurrentCategory = false;
+  const byDay = new Map();
+  salesOrders.forEach((order) => {
+    const day = taipeiDay(order.approved_at);
+    const items = Array.isArray(order.items) ? order.items : [];
+    items.forEach((item) => {
+      const amount = lineAmount(item);
+      sales += amount;
+      const found = categoryOf(item, list);
+      if (found.current) usedCurrentCategory = true;
+      byCategory.set(found.category, (byCategory.get(found.category) || 0) + amount);
+      byDay.set(day, (byDay.get(day) || 0) + amount);
+    });
+  });
+  const approvedCount = salesOrders.length;
+  const average = approvedCount ? Math.round(sales / approvedCount) : 0;
+  const pendingCount = rows.filter((order) => order.status === "pending" && within(order.created_at, start, end)).length;
+  const categories = [...byCategory.entries()]
+    .map(([category, amount]) => ({ category, amount }))
+    .filter((row) => row.category !== "uncategorized" || row.amount > 0)
+    .sort((a, b) => b.amount - a.amount || a.category.localeCompare(b.category));
+  const statusSlices = [
+    { key: "pending", count: pendingCount },
+    { key: "approved", count: rows.filter((order) => order.status === "approved" && order.approved_at && within(order.approved_at, start, end)).length },
+    { key: "recorded", count: rows.filter((order) => order.status === "recorded" && order.approved_at && within(order.approved_at, start, end)).length },
+  ];
+  let trendStart = start;
+  let trendEnd = end;
+  if (!trendStart || !trendEnd) {
+    const days = salesOrders.map((order) => taipeiDay(order.approved_at)).filter(Boolean).sort();
+    trendStart = days[0] || "";
+    trendEnd = days[days.length - 1] || "";
+  }
+  const trend = eachDay(trendStart, trendEnd).map((day) => ({ day, amount: byDay.get(day) || 0 }));
+  const waiting = rows.filter((order) => order.status === "pending").length;
+  return {
+    sales,
+    approvedCount,
+    average,
+    pendingCount,
+    skipped,
+    usedCurrentCategory,
+    categories,
+    statusSlices,
+    trend,
+    waiting,
+  };
+}

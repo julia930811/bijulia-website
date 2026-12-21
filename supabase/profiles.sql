@@ -241,6 +241,8 @@ revoke all on table public.orders from public, anon, authenticated;
 grant insert on table public.orders to anon, authenticated;
 grant select, update on table public.orders to authenticated;
 
+alter table public.orders add column if not exists approved_at timestamptz;
+
 create or replace function public.orders_on_insert()
 returns trigger
 language plpgsql
@@ -250,6 +252,7 @@ as $$
 begin
   new.customer_id := auth.uid();
   new.status := 'pending';
+  new.approved_at := null;
   if auth.uid() is not null then
     perform set_config('bijulia.allow_tier', '1', true);
     update public.profiles
@@ -295,6 +298,12 @@ create policy orders_admin_approve
 alter table public.orders drop constraint if exists orders_status_check;
 alter table public.orders
   add constraint orders_status_check check (status in ('pending', 'approved', 'recorded'));
+
+alter table public.orders add column if not exists approved_at timestamptz;
+
+create index if not exists orders_approved_at_idx
+  on public.orders (approved_at)
+  where status in ('approved', 'recorded');
 
 drop policy if exists orders_admin_record on public.orders;
 create policy orders_admin_record

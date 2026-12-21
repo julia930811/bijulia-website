@@ -249,7 +249,12 @@ export async function listOrders() {
   }
   try {
     const supabase = await sdk();
-    const result = await supabase.from("orders").select("id, created_at, name, phone, gmail, store, items, shipping, total, status").order("created_at", { ascending: false });
+    const full = "id, created_at, approved_at, name, phone, gmail, store, items, shipping, total, status";
+    const base = "id, created_at, name, phone, gmail, store, items, shipping, total, status";
+    let result = await supabase.from("orders").select(full).order("created_at", { ascending: false });
+    if (result.error && /approved_at|schema cache|column/i.test(`${result.error.message || ""} ${result.error.details || ""}`)) {
+      result = await supabase.from("orders").select(base).order("created_at", { ascending: false });
+    }
     if (result.error) return { ok: false, code: "auth", message: chineseAuthError(result.error), rows: [] };
     return { ok: true, rows: result.data || [] };
   } catch {
@@ -264,13 +269,25 @@ export async function approveOrder(id) {
   }
   try {
     const supabase = await sdk();
-    const { data, error } = await supabase
+    const approvedAt = new Date().toISOString();
+    const columns = "id, status, customer_id, name, phone, gmail, store, items, shipping, total, created_at, approved_at";
+    let updated = await supabase
       .from("orders")
-      .update({ status: "approved" })
+      .update({ status: "approved", approved_at: approvedAt })
       .eq("id", id)
       .eq("status", "pending")
-      .select("id, status, customer_id, name, phone, gmail, store, items, shipping, total, created_at")
+      .select(columns)
       .maybeSingle();
+    if (updated.error && /approved_at|schema cache|column/i.test(`${updated.error.message || ""} ${updated.error.details || ""}`)) {
+      updated = await supabase
+        .from("orders")
+        .update({ status: "approved" })
+        .eq("id", id)
+        .eq("status", "pending")
+        .select("id, status, customer_id, name, phone, gmail, store, items, shipping, total, created_at")
+        .maybeSingle();
+    }
+    const { data, error } = updated;
     if (error) return { ok: false, code: "auth", message: chineseAuthError(error) };
     if (!data || data.status !== "approved") {
       return { ok: false, code: "missing", message: t("沒有核准。這筆訂單可能已經不是待核准。") };
@@ -298,6 +315,35 @@ export async function approveOrder(id) {
     return { ok: true, order: data };
   } catch {
     return { ok: false, code: "auth", message: t("連不上 Supabase，訂單沒有核准。") };
+  }
+}
+
+export async function sendOrderConfirmation(id) {
+  if (!isConfigured()) return { ok: false, code: "unconfigured" };
+  if (!profile || profile.role !== "super_admin") return { ok: false, code: "forbidden" };
+  try {
+    const supabase = await sdk();
+    const { data, error } = await supabase.functions.invoke("send-order-confirmation", {
+      body: { orderId: id },
+    });
+    if (error) {
+      let code = "mail";
+      try {
+        if (error.context && typeof error.context.json === "function") {
+          const body = await error.context.json();
+          if (body && body.code) code = body.code;
+        }
+      } catch {
+        code = "mail";
+      }
+      const raw = String(error.message || "");
+      if (/Failed to send a request|Failed to fetch|FunctionsFetchError|not found/i.test(raw)) code = "offline";
+      return { ok: false, code };
+    }
+    if (!data || data.ok !== true) return { ok: false, code: data?.code || "mail" };
+    return { ok: true };
+  } catch {
+    return { ok: false, code: "offline" };
   }
 }
 
