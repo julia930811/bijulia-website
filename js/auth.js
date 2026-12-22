@@ -64,13 +64,18 @@ function watchAuth(supabase) {
   if (watching || !supabase) return;
   watching = true;
   if (recoveryFromUrl()) recovering = true;
-  supabase.auth.onAuthStateChange(async (event, nextSession) => {
+  supabase.auth.onAuthStateChange((event, nextSession) => {
     if (event === "PASSWORD_RECOVERY" || recoveryFromUrl()) recovering = true;
     if (event === "SIGNED_OUT") recovering = false;
     session = nextSession || null;
-    if (!session) profile = null;
-    else await loadProfile();
-    emit();
+    if (!session) {
+      profile = null;
+      emit();
+      return;
+    }
+    setTimeout(() => {
+      loadProfile().then(() => emit()).catch(() => emit());
+    }, 0);
   });
 }
 
@@ -241,8 +246,11 @@ export async function loginAccount(email, password) {
     if (error) return { ok: false, code: "auth", message: chineseAuthError(error) };
     session = data.session || null;
     profile = null;
-    if (session) await loadProfile();
     emit();
+    if (session) {
+      try { await loadProfile(); } catch { /* 登入已完成，帳戶資料稍後再讀。 */ }
+      emit();
+    }
     return { ok: true, profile: getProfile() };
   } catch {
     return { ok: false, code: "auth", message: t("連不上 Supabase，沒有登入。") };

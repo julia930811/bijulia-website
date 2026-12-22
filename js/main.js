@@ -7,7 +7,7 @@ import {
   productsIn,
 } from "./data.js?v=27";
 import * as store from "./store.js?v=2";
-import * as auth from "./auth.js?v=23";
+import * as auth from "./auth.js?v=24";
 import { t, tx, setLang, lang, productCopy, collectionCopy, shippingStory, bagLabel, pieceCount, shippingRemain } from "./lang.js?v=13";
 import { currencies, convertTwd, currencyCode, fxState, onFx, setCurrency, startFx } from "./fx.js?v=2";
 import { analyze, presetRange, taipeiDay } from "./overview.js?v=2";
@@ -3220,6 +3220,7 @@ async function onSubmit(event) {
     const note = document.getElementById("login-note");
     const button = event.target.querySelector("button[type=submit]");
     if (button) button.disabled = true;
+    if (note) note.textContent = t("送出中。");
     const result = await auth.loginAccount(data.email, data.password);
     if (!result.ok) {
       if (note) {
