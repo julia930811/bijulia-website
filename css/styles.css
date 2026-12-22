@@ -1929,3 +1929,4 @@ h1, h2, h3,
 .login-head .icon-btn { flex: none; }
 .login-panel .account-form { max-width: none; }
 .login-quiet { min-height: calc(100vh - 240px); }
+.auth-page .account-form { margin-top: 8px; }

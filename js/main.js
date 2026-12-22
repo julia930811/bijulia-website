@@ -270,53 +270,16 @@ function shell() {
       <img class="menu-under photo" src="/images/menu-garden.jpg" alt="">
       <button class="menu-logout" type="button" data-logout>${t("登出")}</button>
     </div>
-    <div id="login-dialog" class="login-dialog" hidden>
+    ${page === "account" ? "" : `<div id="login-dialog" class="login-dialog" hidden>
       <div class="login-scrim" data-close-login></div>
       <div class="login-panel" role="dialog" aria-modal="true" aria-labelledby="login-dialog-title">
         <div class="login-head">
           <h2 id="login-dialog-title">Login</h2>
           <button class="icon-btn" type="button" data-close-login aria-label="${t("關閉登入")}">${iconClose()}</button>
         </div>
-        <form id="login-form" class="account-form">
-          <label class="field"><span>${t("電子郵件")}</span><input name="email" type="email" required autocomplete="email"></label>
-          ${passwordField("password", t("密碼"), "current-password")}
-          <button class="btn btn-fill" type="submit">Login</button>
-          <p class="fine auth-switch"><a href="/account/?view=forgot" data-open-forgot>${t("忘記密碼")}</a></p>
-          <a class="btn" href="/account/?view=register" data-open-register>${t("註冊")}</a>
-          <p class="form-note fine" id="login-note" role="status"></p>
-        </form>
-        <form id="register-form" class="account-form" hidden>
-          <label class="field"><span>${t("姓名")}</span><input name="name" required autocomplete="name"></label>
-          <label class="field"><span>${t("電話")}</span><input name="phone" type="tel" required inputmode="numeric" autocomplete="tel" placeholder="0912345678"></label>
-          <label class="field"><span>${t("電子郵件")}</span><input name="email" type="email" required autocomplete="email"></label>
-          ${passwordField("password", t("密碼"), "new-password", true)}
-          <p class="fine password-rule">${t("密碼至少要六個字。")}</p>
-          <p class="fine password-hint" id="password-hint" role="status"></p>
-          ${passwordField("confirm", t("再輸入一次密碼"), "new-password", true)}
-          <p class="fine password-hint" id="confirm-hint" role="status"></p>
-          <button class="btn btn-fill" type="submit">${t("註冊")}</button>
-          <a class="btn" href="/account/" data-show-login>Login</a>
-          <p class="form-note fine" id="register-note" role="status"></p>
-        </form>
-        <form id="forgot-form" class="account-form" hidden>
-          <p class="fine">${t("輸入註冊時的電子郵件。如果這個信箱有帳號，會寄重設密碼的信。")}</p>
-          <label class="field"><span>${t("電子郵件")}</span><input name="email" type="email" required autocomplete="email"></label>
-          <button class="btn btn-fill" type="submit">${t("寄重設信")}</button>
-          <a class="btn" href="/account/" data-show-login>Login</a>
-          <p class="form-note fine" id="forgot-note" role="status"></p>
-        </form>
-        <form id="reset-form" class="account-form" hidden>
-          <p class="fine">${t("請設定新密碼。")}</p>
-          ${passwordField("password", t("密碼"), "new-password", true)}
-          <p class="fine password-rule">${t("密碼至少要六個字。")}</p>
-          <p class="fine password-hint" id="reset-password-hint" role="status"></p>
-          ${passwordField("confirm", t("再輸入一次密碼"), "new-password", true)}
-          <p class="fine password-hint" id="reset-confirm-hint" role="status"></p>
-          <button class="btn btn-fill" type="submit">${t("儲存新密碼")}</button>
-          <p class="form-note fine" id="reset-note" role="status"></p>
-        </form>
+        ${authForms()}
       </div>
-    </div>
+    </div>`}
   `;
 }
 
@@ -1262,12 +1225,72 @@ function logoutButton() {
   return `<div class="account-actions"><button class="btn" type="button" data-logout>${t("登出")}</button></div>`;
 }
 
+function authForms() {
+  return `
+        <form id="login-form" class="account-form">
+          <label class="field"><span>${t("電子郵件")}</span><input name="email" type="email" required autocomplete="email"></label>
+          ${passwordField("password", t("密碼"), "current-password")}
+          <button class="btn btn-fill" type="submit">Login</button>
+          <p class="fine auth-switch"><a href="/account/?view=forgot" data-open-forgot>${t("忘記密碼")}</a></p>
+          <a class="btn" href="/account/?view=register" data-open-register>${t("註冊")}</a>
+          <p class="form-note fine" id="login-note" role="status"></p>
+        </form>
+        <form id="register-form" class="account-form" hidden>
+          <label class="field"><span>${t("姓名")}</span><input name="name" required autocomplete="name"></label>
+          <label class="field"><span>${t("電話")}</span><input name="phone" type="tel" required inputmode="numeric" autocomplete="tel" placeholder="0912345678"></label>
+          <label class="field"><span>${t("電子郵件")}</span><input name="email" type="email" required autocomplete="email"></label>
+          ${passwordField("password", t("密碼"), "new-password", true)}
+          <p class="fine password-rule">${t("密碼至少要六個字。")}</p>
+          <p class="fine password-hint" id="password-hint" role="status"></p>
+          ${passwordField("confirm", t("再輸入一次密碼"), "new-password", true)}
+          <p class="fine password-hint" id="confirm-hint" role="status"></p>
+          <button class="btn btn-fill" type="submit">${t("註冊")}</button>
+          <a class="btn" href="/account/" data-show-login>Login</a>
+          <p class="form-note fine" id="register-note" role="status"></p>
+        </form>
+        <form id="forgot-form" class="account-form" hidden>
+          <p class="fine">${t("輸入註冊時的電子郵件。如果這個信箱有帳號，會寄重設密碼的信。")}</p>
+          <label class="field"><span>${t("電子郵件")}</span><input name="email" type="email" required autocomplete="email"></label>
+          <button class="btn btn-fill" type="submit">${t("寄重設信")}</button>
+          <a class="btn" href="/account/" data-show-login>Login</a>
+          <p class="form-note fine" id="forgot-note" role="status"></p>
+        </form>
+        <form id="reset-form" class="account-form" hidden>
+          <p class="fine">${t("請設定新密碼。")}</p>
+          ${passwordField("password", t("密碼"), "new-password", true)}
+          <p class="fine password-rule">${t("密碼至少要六個字。")}</p>
+          <p class="fine password-hint" id="reset-password-hint" role="status"></p>
+          ${passwordField("confirm", t("再輸入一次密碼"), "new-password", true)}
+          <p class="fine password-hint" id="reset-confirm-hint" role="status"></p>
+          <button class="btn btn-fill" type="submit">${t("儲存新密碼")}</button>
+          <p class="form-note fine" id="reset-note" role="status"></p>
+        </form>`;
+}
+
+function authPageMode() {
+  if (auth.isRecovering() || accountView() === "reset") return "reset";
+  if (accountView() === "register") return "register";
+  if (accountView() === "forgot") return "forgot";
+  return "login";
+}
+
+function renderAuthPage() {
+  const mode = authPageMode();
+  const title = mode === "register" ? t("註冊") : mode === "forgot" ? t("忘記密碼") : mode === "reset" ? t("重設密碼") : "Login";
+  return `<div class="page auth-page">
+    ${crumbs([{ href: "/", label: "Home" }, { label: title }])}
+    <h1 class="page-title">${title}</h1>
+    ${configBanner()}
+    <div id="account-auth">${authForms()}</div>
+  </div>`;
+}
+
 function renderLogin() {
-  return `<div class="page login-quiet"></div>`;
+  return renderAuthPage();
 }
 
 function renderRegister() {
-  return `<div class="page login-quiet"></div>`;
+  return renderAuthPage();
 }
 
 function isStaffProfile(profile = auth.getProfile()) {
@@ -2267,6 +2290,7 @@ function renderMain() {
   if (page === "checkout") {
     loadSeven().then(() => paintStoreList()).catch(() => paintStoreList());
   }
+  if (page === "account" && document.getElementById("account-auth")) setAuthMode(authPageMode());
 }
 
 function drawerHtml() {
@@ -2402,8 +2426,12 @@ function loginFocusables() {
   return [...panel.querySelectorAll("button, a[href], input, textarea, select")].filter((el) => !el.disabled && !el.closest("[hidden]"));
 }
 
+function authRoot() {
+  return document.getElementById("login-dialog") || document.getElementById("account-auth");
+}
+
 function setAuthMode(mode) {
-  const root = document.getElementById("login-dialog");
+  const root = authRoot();
   if (!root) return;
   const next = mode === "register" || mode === "forgot" || mode === "reset" ? mode : "login";
   const loginForm = root.querySelector("#login-form");
@@ -2437,7 +2465,10 @@ function setAuthMode(mode) {
 
 function openLoginDialog(opener, mode) {
   const root = document.getElementById("login-dialog");
-  if (!root) return;
+  if (!root) {
+    if (page === "account") setAuthMode(mode);
+    return;
+  }
   const trigger = opener || document.querySelector("[data-header-login]");
   if (!loginUi.open) {
     loginUi.returnMenu = !!(trigger && trigger.closest("#mobile-nav") && ui.menu);
@@ -2483,17 +2514,11 @@ function closeLoginDialog(options = {}) {
 }
 
 function syncAccountLogin() {
-  if (!authReady || loginUi.open) return;
+  if (!authReady) return;
   if (page !== "account") return;
-  if (auth.isRecovering() || accountView() === "reset") {
-    openLoginDialog(document.querySelector("[data-header-login]"), "reset");
-    return;
-  }
-  const view = accountView();
-  if (view !== "login" && view !== "register" && view !== "forgot") return;
-  if (loginUi.dismissedOnAccount === view) return;
-  if (auth.getProfile() || auth.getSession()) return;
-  openLoginDialog(document.querySelector("[data-header-login]"), view);
+  if (!document.getElementById("account-auth")) return;
+  if (auth.getProfile() && !auth.isRecovering() && accountView() !== "reset") return;
+  setAuthMode(authPageMode());
 }
 
 function trapLoginTab(event) {
@@ -2767,19 +2792,19 @@ function onClick(event) {
     return;
   }
   const showRegister = event.target.closest("[data-open-register]");
-  if (showRegister && !auth.getProfile() && !auth.getSession()) {
+  if (showRegister && !auth.getProfile() && !auth.getSession() && page !== "account") {
     event.preventDefault();
     openLoginDialog(loginUi.open ? loginUi.opener : showRegister, "register");
     return;
   }
   const showForgot = event.target.closest("[data-open-forgot]");
-  if (showForgot && !auth.getProfile() && !auth.getSession()) {
+  if (showForgot && !auth.getProfile() && !auth.getSession() && page !== "account") {
     event.preventDefault();
     openLoginDialog(loginUi.open ? loginUi.opener : showForgot, "forgot");
     return;
   }
   const showLogin = event.target.closest("[data-show-login]");
-  if (showLogin && !auth.getProfile() && !auth.getSession()) {
+  if (showLogin && !auth.getProfile() && !auth.getSession() && page !== "account") {
     event.preventDefault();
     openLoginDialog(loginUi.open ? loginUi.opener : showLogin, "login");
     return;
@@ -2787,6 +2812,10 @@ function onClick(event) {
   const loginTrigger = event.target.closest("[data-header-login]");
   if (loginTrigger && !auth.getProfile() && !auth.getSession()) {
     event.preventDefault();
+    if (page === "account") {
+      setAuthMode("login");
+      return;
+    }
     openLoginDialog(loginTrigger, "login");
     return;
   }
