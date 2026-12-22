@@ -5,7 +5,7 @@ import {
   productBySlug,
   collectionBySlug,
   productsIn,
-} from "./data.js?v=26";
+} from "./data.js?v=27";
 import * as store from "./store.js?v=2";
 import * as auth from "./auth.js?v=23";
 import { t, tx, setLang, lang, productCopy, collectionCopy, shippingStory, bagLabel, pieceCount, shippingRemain } from "./lang.js?v=13";
@@ -268,7 +268,7 @@ function shell() {
       <a class="menu-near" href="/about/">${wordImg("about")}</a>
       <a href="/customer-care/">${wordImg("care")}</a>
       <img class="menu-under photo" src="/images/menu-garden.jpg" alt="">
-      <button class="menu-logout" type="button" data-logout>${t("登出")}</button>
+      <button class="menu-logout" type="button" data-logout hidden>${t("登出")}</button>
     </div>
     ${page === "account" ? "" : `<div id="login-dialog" class="login-dialog" hidden>
       <div class="login-scrim" data-close-login></div>
@@ -1684,6 +1684,10 @@ function renderSignedInWithoutProfile() {
 }
 
 function renderAccount() {
+  if (!authReady) {
+    document.title = t("帳戶 — BiJulia");
+    return `<div class="page"><p class="fine">${t("讀取中。")}</p></div>`;
+  }
   const profile = auth.getProfile();
   const session = auth.getSession();
   if (auth.isRecovering() || accountView() === "reset") {
@@ -2356,6 +2360,8 @@ function refreshAccountChrome() {
     if (here) headerLogin.setAttribute("aria-current", "page");
     else headerLogin.removeAttribute("aria-current");
   }
+  const menuLogout = document.querySelector(".menu-logout");
+  if (menuLogout) menuLogout.hidden = !(auth.getProfile() || auth.getSession());
   syncLoginTriggers();
 }
 
@@ -2810,6 +2816,11 @@ function onClick(event) {
     return;
   }
   const loginTrigger = event.target.closest("[data-header-login]");
+  if (loginTrigger && (auth.getProfile() || auth.getSession())) {
+    event.preventDefault();
+    if (!(currentPath().startsWith("/account") && !location.search)) location.href = "/account/";
+    return;
+  }
   if (loginTrigger && !auth.getProfile() && !auth.getSession()) {
     event.preventDefault();
     if (page === "account") {

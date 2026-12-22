@@ -1434,6 +1434,7 @@ img.photo { filter: none; }
   line-height: 1;
   cursor: pointer;
 }
+.mobile-nav .menu-logout[hidden] { display: none; }
 
 @media (hover: hover) and (pointer: fine) {
   .quick-add { opacity: 0; transform: translateY(6px); transition: opacity 0.25s ease, transform 0.25s ease; }

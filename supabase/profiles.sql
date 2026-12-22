@@ -22,7 +22,7 @@
 -- 訂單仍要店主在 /account/ 核准後才成立。帳號不用核准。
 -- 會員等級只有管理者改得了，買滿三次會自動變成高級。
 -- 一般顧客沒有會員優惠。一般會員是在社群分享商品後，下次免運。
--- 高級是買過三次的客人，作品 9 折，而且免運。滿 NT$1,950 仍人人免運。
+-- 高級是買過三次的客人，作品 9 折，而且免運。滿 NT$2,000 仍人人免運。
 
 create table if not exists public.profiles (
   id uuid primary key references auth.users (id) on delete cascade,
@@ -428,7 +428,7 @@ begin
   end if;
   if goods = 0 then
     ship := 0;
-  elsif buyer_tier in ('高級', '一般會員') or goods >= 1950 then
+  elsif buyer_tier in ('高級', '一般會員') or goods >= 2000 then
     ship := 0;
   else
     ship := 60;
