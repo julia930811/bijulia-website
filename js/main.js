@@ -5,16 +5,24 @@ import {
   productBySlug,
   collectionBySlug,
   productsIn,
-} from "./data.js?v=25";
+} from "./data.js?v=26";
 import * as store from "./store.js?v=2";
-import * as auth from "./auth.js?v=17";
-import { t, tx, setLang, lang, productCopy, collectionCopy, shippingStory, bagLabel, pieceCount, shippingRemain } from "./lang.js?v=6";
+import * as auth from "./auth.js?v=21";
+import { t, tx, setLang, lang, productCopy, collectionCopy, shippingStory, bagLabel, pieceCount, shippingRemain } from "./lang.js?v=11";
 import { currencies, convertTwd, currencyCode, fxState, onFx, setCurrency, startFx } from "./fx.js?v=2";
-import { analyze, presetRange } from "./overview.js?v=1";
+import { analyze, presetRange, taipeiDay } from "./overview.js?v=2";
 
 const page = document.body.dataset.page || "home";
 const slug = document.body.dataset.slug || new URLSearchParams(location.search).get("slug") || "";
 const ui = { drawer: false, search: false, menu: false };
+let sevenStores = null;
+let sevenValues = null;
+let sevenLoad = null;
+let sevenFailed = false;
+const sevenPick = { query: "", value: "", address: "" };
+let sevenHits = [];
+let sevenActive = 0;
+let sevenOpen = false;
 const loginUi = { open: false, opener: null, returnMenu: false, dismissedOnAccount: false };
 let authReady = false;
 
@@ -366,7 +374,7 @@ function isShareMember() {
 
 function memberTier() {
   const profile = auth.getProfile();
-  const member = profile?.role === "customer" || profile?.role === "pending";
+  const member = profile?.role === "customer" || profile?.role === "pending" || profile?.role === "content_editor";
   if (!member) return "";
   if (profile.tier === "高級" || profile.tier === "一般會員") return profile.tier;
   return "一般顧客";
@@ -836,8 +844,139 @@ function paymentBlock() {
   `;
 }
 
+function loadSeven() {
+  if (sevenStores) return Promise.resolve(sevenStores);
+  if (!sevenLoad) {
+    sevenFailed = false;
+    sevenLoad = import("./seven.js?v=1").then((mod) => {
+      sevenStores = mod.sevenStores;
+      sevenValues = new Set(sevenStores.map(([name, address]) => `${name}（${address}）`));
+      return sevenStores;
+    }).catch((error) => {
+      sevenLoad = null;
+      sevenFailed = true;
+      throw error;
+    });
+  }
+  return sevenLoad;
+}
+
+function storeQueryKey(value) {
+  return String(value || "").trim().toLowerCase().replace(/\s+/g, "").replace(/臺/g, "台");
+}
+
+function searchSeven(query) {
+  const key = storeQueryKey(query);
+  if (!key || !sevenStores) return [];
+  const exact = [];
+  const starts = [];
+  const names = [];
+  const rest = [];
+  for (let index = 0; index < sevenStores.length; index += 1) {
+    const [name, address] = sevenStores[index];
+    const nameKey = storeQueryKey(name);
+    const addressKey = storeQueryKey(address);
+    if (nameKey === key) exact.push(index);
+    else if (nameKey.startsWith(key)) starts.push(index);
+    else if (nameKey.includes(key)) names.push(index);
+    else if (addressKey.includes(key)) rest.push(index);
+  }
+  return [...exact, ...starts, ...names, ...rest];
+}
+
+function clearStorePick() {
+  sevenPick.value = "";
+  sevenPick.address = "";
+  const hidden = document.querySelector('#request-form input[name="store"]');
+  const addressEl = document.querySelector(".store-address");
+  if (hidden) hidden.value = "";
+  if (addressEl) {
+    addressEl.hidden = true;
+    addressEl.textContent = "";
+  }
+}
+
+function paintStoreList() {
+  const list = document.getElementById("store-list");
+  const input = document.getElementById("store-search");
+  if (!list || !input) return;
+  const key = storeQueryKey(sevenPick.query);
+  if (!sevenOpen || !key) {
+    list.hidden = true;
+    list.innerHTML = "";
+    sevenHits = [];
+    input.setAttribute("aria-expanded", "false");
+    input.removeAttribute("aria-activedescendant");
+    return;
+  }
+  if (!sevenStores) {
+    list.hidden = false;
+    list.innerHTML = `<li class="store-empty">${esc(t(sevenFailed ? "門市清單沒有載入。" : "門市清單載入中。"))}</li>`;
+    input.setAttribute("aria-expanded", "true");
+    input.removeAttribute("aria-activedescendant");
+    return;
+  }
+  const hits = searchSeven(sevenPick.query);
+  const more = hits.length > 12;
+  sevenHits = hits.slice(0, 12);
+  if (sevenActive >= sevenHits.length) sevenActive = 0;
+  if (!sevenHits.length) {
+    list.hidden = false;
+    list.innerHTML = `<li class="store-empty">${esc(t("沒有這間門市。"))}</li>`;
+    input.setAttribute("aria-expanded", "true");
+    input.removeAttribute("aria-activedescendant");
+    return;
+  }
+  list.hidden = false;
+  list.innerHTML = sevenHits.map((index, order) => {
+    const [name, address] = sevenStores[index];
+    const on = order === sevenActive;
+    return `<li><button type="button" role="option" id="store-opt-${order}" data-store="${index}" aria-selected="${on ? "true" : "false"}"${on ? ' class="is-on"' : ""}><strong>${esc(name)}</strong><span class="fine">${esc(address)}</span></button></li>`;
+  }).join("") + (more ? `<li class="store-empty">${esc(t("還有更多，請再輸入。"))}</li>` : "");
+  input.setAttribute("aria-expanded", "true");
+  input.setAttribute("aria-activedescendant", `store-opt-${sevenActive}`);
+  const current = document.getElementById(`store-opt-${sevenActive}`);
+  if (current) {
+    const listRect = list.getBoundingClientRect();
+    const itemRect = current.getBoundingClientRect();
+    if (itemRect.top < listRect.top) list.scrollTop -= listRect.top - itemRect.top;
+    else if (itemRect.bottom > listRect.bottom) list.scrollTop += itemRect.bottom - listRect.bottom;
+  }
+}
+
+function chooseStore(index) {
+  const row = sevenStores && sevenStores[index];
+  if (!row) return;
+  const [name, address] = row;
+  sevenPick.query = name;
+  sevenPick.value = `${name}（${address}）`;
+  sevenPick.address = address;
+  sevenOpen = false;
+  const input = document.getElementById("store-search");
+  const hidden = document.querySelector('#request-form input[name="store"]');
+  const addressEl = document.querySelector(".store-address");
+  if (input) input.value = name;
+  if (hidden) hidden.value = sevenPick.value;
+  if (addressEl) {
+    addressEl.hidden = false;
+    addressEl.textContent = address;
+  }
+  paintStoreList();
+}
+
 function renderCheckout() {
   if (params().get("sent") === "1") return renderOrderSent();
+  if (!canPlaceOrder()) {
+    return `
+      <div class="page">
+        <div class="empty">
+          <h1 class="page-title">${t("這個帳號不能下單。")}</h1>
+          <p class="fine">${t("管理者和最高管理者不能下單。請用顧客或內容編輯帳號，或先登出。")}</p>
+          <a class="btn" href="/shop/">Back to the shop</a>
+        </div>
+      </div>
+    `;
+  }
   const items = store.getCart();
   if (!items.length) {
     return `
@@ -864,7 +1003,15 @@ function renderCheckout() {
           <label class="field"><span>${t("姓名")}</span><input name="name" required autocomplete="name"></label>
           <label class="field"><span>${t("電話")}</span><input name="phone" type="tel" required inputmode="numeric" autocomplete="tel" placeholder="0912345678"></label>
           <label class="field"><span>Gmail</span><input name="gmail" type="email" required autocomplete="email" placeholder="name@gmail.com"></label>
-          <label class="field"><span>${t("7-11 店名")}</span><input name="store" required></label>
+          <label class="field store-field">
+            <span>${t("7-11 店名")}</span>
+            <div class="store-combo">
+              <input id="store-search" type="search" role="combobox" autocomplete="off" spellcheck="false" aria-autocomplete="list" aria-expanded="false" aria-controls="store-list" aria-required="true" placeholder="${t("輸入店名或地址")}" value="${esc(sevenPick.query)}">
+              <ul id="store-list" class="store-list" role="listbox" hidden></ul>
+            </div>
+            <p class="fine store-address"${sevenPick.address ? "" : " hidden"}>${esc(sevenPick.address)}</p>
+            <input type="hidden" name="store" value="${esc(sevenPick.value)}">
+          </label>
           <button class="btn btn-fill" type="submit">${t("送出")}</button>
           <p class="form-note fine" id="request-note"></p>
       </form>
@@ -1059,7 +1206,7 @@ function profileDl(profile, previewRole) {
     ${row(t("姓名 / 電話"), `${esc(profile.name || "—")} / ${esc(profile.phone || "—")}`)}
     ${row(t("電子郵件 / 地址"), `${esc(profile.email || "—")} / ${esc(profile.address || "—")}`)}
     ${row(t("會員等級"), esc(t(profile.tier === "高級" || profile.tier === "一般會員" ? profile.tier : "一般顧客")))}
-    ${row(t("角色"), profile.role === "super_admin" ? t("管理者") : t("顧客"))}
+    ${row(t("角色"), roleLabel(profile.role))}
     ${row(t("購買紀錄"), purchaseHtml(profile.purchase_history))}
     ${row(t("建立時間"), formatWhen(profile.created_at))}
   </dl>`;
@@ -1075,6 +1222,36 @@ function renderLogin() {
 
 function renderRegister() {
   return `<div class="page login-quiet"></div>`;
+}
+
+function isStaffProfile(profile = auth.getProfile()) {
+  return profile?.role === "super_admin" || profile?.role === "administrator";
+}
+
+function isContentEditor(profile = auth.getProfile()) {
+  return profile?.role === "content_editor";
+}
+
+function canPlaceOrder(profile = auth.getProfile()) {
+  if (!profile) return true;
+  return profile.role === "customer" || profile.role === "pending" || profile.role === "content_editor";
+}
+
+function roleLabel(role) {
+  if (role === "super_admin") return tx("最高管理者", "Super Admin");
+  if (role === "administrator") return tx("管理者", "Administrator");
+  if (role === "content_editor") return tx("內容編輯", "Content Editor");
+  return t("顧客");
+}
+
+function roleChoices(row) {
+  if (auth.getProfile()?.role !== "super_admin") return roleLabel(row.role);
+  const current = row.role === "administrator" || row.role === "content_editor" ? row.role : "customer";
+  const choice = (value, label) => {
+    const on = current === value;
+    return `<button class="tier-choice${on ? " is-on" : ""}" type="button" data-set-role="${esc(row.id || "")}" data-role-value="${value}"${on ? " disabled" : ""}>${label}</button>`;
+  };
+  return `<span class="tier-choices">${choice("customer", t("顧客"))}${choice("content_editor", tx("內容編輯", "Content Editor"))}${choice("administrator", tx("管理者", "Administrator"))}</span>`;
 }
 
 function tierChoices(row) {
@@ -1096,7 +1273,7 @@ function peopleTable(rows, emptyLabel = t("沒有資料")) {
         <td>${esc(row.name || "—")} / ${esc(row.phone || "—")}</td>
         <td>${esc(row.email || "—")} / ${esc(row.address || "—")}</td>
         <td>${tierChoices(row)}</td>
-        <td>${t("顧客")}</td>
+        <td>${roleChoices(row)}</td>
         <td>${purchaseHtml(row.purchase_history)}</td>
         <td>${formatWhen(row.created_at)}</td>
       </tr>`).join("")
@@ -1121,7 +1298,7 @@ function renderAdmin(profile) {
     ${studioNav("orders")}
     ${configBanner()}
     <p class="account-copy">${t("顧客註冊後就是顧客，不用驗證信箱，也不用核准帳號。管理者只核准訂單。待核准的訂單列在下面，核准後才成立，並自動寄確認信到顧客的 Gmail，然後放進訂單紀錄。顧客名單裡可以直接改會員等級。下面也可以改存貨，或上傳一張照片加上新商品。不會寄信給賣家。")}</p>
-    <p class="fine">${t("登入身分：")}${esc(profile.email || "")}${t("，管理者。")}</p>
+    <p class="fine">${t("登入身分：")}${esc(profile.email || "")}${profile.role === "super_admin" ? t("，最高管理者。") : t("，管理者。")}</p>
     <p class="form-note fine" id="admin-note" role="status"></p>
     <div id="admin-lists"><p class="fine">${t("讀取中。")}</p></div>
     ${logoutButton()}
@@ -1156,17 +1333,6 @@ function statusName(key) {
   if (key === "pending") return t("待審核");
   if (key === "recorded") return t("訂單紀錄");
   return t("已核准");
-}
-
-function soldOutNames() {
-  return products.filter((product) => {
-    if (product.unlisted) return false;
-    if (product.colors && product.colors.length && product.colors.every((color) => Number.isInteger(color.stock))) {
-      return product.colors.every((color) => color.stock === 0);
-    }
-    if (Number.isInteger(product.stock)) return product.stock === 0;
-    return Boolean(product.soldOut);
-  }).map((product) => product.name);
 }
 
 function chartEmpty(message) {
@@ -1245,14 +1411,52 @@ function lineChart(points) {
   return `<svg class="chart" viewBox="0 0 ${width} ${height}" role="img">${guides}<path d="${d}" fill="none" stroke="#111" stroke-width="1.5"></path>${dots}${labels}</svg>`;
 }
 
+function taipeiStamp(time) {
+  const parts = new Intl.DateTimeFormat("en-CA", {
+    timeZone: "Asia/Taipei",
+    year: "numeric",
+    month: "2-digit",
+    day: "2-digit",
+    hour: "2-digit",
+    minute: "2-digit",
+    second: "2-digit",
+    hourCycle: "h23",
+  }).formatToParts(new Date(time));
+  const get = (type) => parts.find((part) => part.type === type)?.value || "00";
+  return `${get("year")}-${get("month")}-${get("day")} ${get("hour")}:${get("minute")}:${get("second")}`;
+}
+
+function stockAlerts() {
+  const items = [];
+  products.forEach((product) => {
+    if (product.unlisted) return;
+    const href = productHref(product);
+    if (product.colors && product.colors.some((color) => Number.isInteger(color.stock))) {
+      product.colors.forEach((color) => {
+        if (!Number.isInteger(color.stock)) return;
+        if (color.stock === 0) items.push(`<a href="${href}">${esc(tx(`${product.name} ${color.name} 已售完。`, `${product.name} ${color.name} is sold out.`))}</a>`);
+        else if (color.stock <= 3) items.push(`<a href="${href}">${esc(tx(`${product.name} ${color.name} 剩下 ${color.stock}。`, `${product.name} ${color.name} has ${color.stock} left.`))}</a>`);
+      });
+      return;
+    }
+    if (Number.isInteger(product.stock) && product.stock > 0 && product.stock <= 3) {
+      items.push(`<a href="${href}">${esc(tx(`${product.name} 剩下 ${product.stock}。`, `${product.name} has ${product.stock} left.`))}</a>`);
+      return;
+    }
+    if ((Number.isInteger(product.stock) && product.stock === 0) || product.soldOut) {
+      items.push(`<a href="${href}">${esc(tx(`${product.name} 已售完。`, `${product.name} is sold out.`))}</a>`);
+    }
+  });
+  return items;
+}
+
 function overviewBody(report) {
-  const updated = overviewState.loadedAt
-    ? new Date(overviewState.loadedAt).toLocaleString(lang === "en" ? "en-GB" : "zh-Hant", { timeZone: "Asia/Taipei", hour12: false })
-    : "—";
+  const updated = overviewState.loadedAt ? taipeiStamp(overviewState.loadedAt) : "—";
   const kpis = [
     [t("總銷售額"), ntd(report.sales), t("已核准訂單的商品金額加總，不含運費，依核准日期篩選。")],
     [t("已核准訂單數"), String(report.approvedCount), t("每張已核准訂單只算一次，依核准日期篩選。")],
     [t("平均訂單金額"), ntd(report.average), t("總銷售額除以已核准訂單數。沒有訂單時是 NT$0。")],
+    [t("售出件數"), String(report.units || 0), t("已核准訂單裡的商品數量加總。沒有訂單時是 0。")],
     [t("待審核訂單"), String(report.pendingCount), t("仍在等待核准的訂單，依訂單建立日期篩選。")],
   ];
   const skipped = report.skipped
@@ -1261,19 +1465,25 @@ function overviewBody(report) {
   const categoryNote = report.usedCurrentCategory
     ? `<p class="fine">${t("較早的訂單沒有存分類。那些品項暫時用作品現在的分類。")}</p>`
     : "";
-  const alerts = [];
-  if (report.waiting) alerts.push(tx(`${report.waiting} 筆訂單等待核准。`, `${report.waiting} ${report.waiting === 1 ? "order is" : "orders are"} waiting for approval.`));
-  soldOutNames().forEach((name) => alerts.push(tx(`${name} 已售完。`, `${name} is sold out.`)));
+  const alerts = stockAlerts();
+  if (report.waiting) {
+    alerts.unshift(`<a href="/account/?view=admin">${esc(tx(`${report.waiting} 筆訂單等待核准。`, `${report.waiting} ${report.waiting === 1 ? "order is" : "orders are"} waiting for approval.`))}</a>`);
+  }
   const alertHtml = alerts.length
-    ? `<ul class="alert-list">${alerts.map((item) => `<li>${esc(item)}</li>`).join("")}</ul>`
+    ? `<ul class="alert-list">${alerts.map((item) => `<li>${item}</li>`).join("")}</ul>`
     : `<p class="fine">${t("目前沒有需要處理的事。")}</p>`;
+  const trendNote = report.trendMode === "month"
+    ? t("區間超過 90 天，依月份加總。金額不含運費。")
+    : report.trendMode === "week"
+      ? t("區間超過 31 天，依週加總。金額不含運費。")
+      : t("依台北時間的核准日，把不含運費的銷售連成一天一天。");
   return `${skipped}
     <div class="kpi-grid">
       ${kpis.map(([label, value, note]) => `<article class="kpi"><span>${esc(label)}</span><strong title="${esc(note)}">${esc(value)}</strong><p class="fine">${esc(note)}</p></article>`).join("")}
     </div>
     <section class="chart-block"><h2>${t("分類銷售")}</h2><p class="fine">${t("比較各分類的銷售，看出賣得最多的一類。金額用下單時存下的價格，不含運費。")}</p>${categoryNote}${barChart(report.categories)}</section>
-    <section class="chart-block"><h2>${t("訂單狀態")}</h2><p class="fine">${t("這個範圍裡待審核、已核准、訂單紀錄的數量和比例。")}</p>${pieChart(report.statusSlices)}</section>
-    <section class="chart-block"><h2>${t("銷售趨勢")}</h2><p class="fine">${t("依台北時間的核准日，把不含運費的銷售連成一天一天。")}</p>${lineChart(report.trend)}</section>
+    <section class="chart-block"><h2>${t("訂單狀態")}</h2><p class="fine">${t("依訂單建立日，看這個範圍裡待審核、已核准、訂單紀錄的數量和比例。")}</p>${pieChart(report.statusSlices)}</section>
+    <section class="chart-block"><h2>${t("銷售趨勢")}</h2><p class="fine">${trendNote}</p>${lineChart(report.trend)}</section>
     <section class="chart-block"><h2>${t("需要處理")}</h2><p class="fine">${t("現在工作室要處理的事，不受上面的日期限制。")}</p>${alertHtml}</section>
     <p class="fine overview-updated">${t("最後更新")} ${esc(updated)}</p>`;
 }
@@ -1301,6 +1511,7 @@ function renderOverview(profile) {
       <label>${t("結束日期")}<input id="overview-end" name="end" type="date" value="${esc(overviewState.end)}"></label>
       <button class="btn" type="submit">${t("套用篩選")}</button>
       <button class="btn" type="button" data-overview="reset">${t("重設篩選")}</button>
+      <button class="btn" type="button" data-overview="refresh">${t("重新整理")}</button>
     </form>
     <p class="form-note fine" id="overview-error" role="alert">${overviewState.error === "range" ? esc(t("開始日期要早於結束日期。")) : ""}</p>
     <div class="overview-presets">
@@ -1315,7 +1526,7 @@ async function loadOverview() {
   const box = document.getElementById("overview-body");
   if (!box) return;
   const token = ++overviewLoad;
-  const orders = await auth.listOrders();
+  const orders = await auth.listDashboardOrders();
   if (token !== overviewLoad) return;
   const current = document.getElementById("overview-body");
   if (!current) return;
@@ -1357,6 +1568,34 @@ function tierSentence(profile) {
   return t("你是一般顧客，沒有會員優惠。");
 }
 
+function renderEditor(profile) {
+  return `<div class="page">
+    ${crumbs([{ href: "/", label: "Home" }, { label: t("Outfit") }])}
+    <h1 class="page-title">${t("Outfit")}</h1>
+    ${configBanner()}
+    <p class="account-copy">${t("你是內容編輯，負責 Outfit，也可以買東西。不能改商品、存貨或別人的訂單，也不能看總覽或其他人的資料。")}</p>
+    <p class="fine">${t("登入身分：")}${esc(profile.email || "")}${t("，內容編輯。")}</p>
+    <p class="form-note fine" id="admin-note" role="status"></p>
+    <div id="outfit-desk">${outfitEditor()}</div>
+    <section class="account-section"><h2>${t("我的訂單")}</h2><div id="my-orders"><p class="fine">${t("讀取中。")}</p></div></section>
+    ${logoutButton()}
+  </div>`;
+}
+
+async function loadOutfitDesk() {
+  const box = document.getElementById("outfit-desk");
+  if (!box) return;
+  const outfits = await auth.listOutfits();
+  if (!document.getElementById("outfit-desk")) return;
+  if (outfits.ok) uploadedOutfits = outfits.rows;
+  box.innerHTML = outfitEditor();
+}
+
+function refreshOutfitDesk() {
+  if (isStaffProfile()) loadAdminLists();
+  else if (isContentEditor()) loadOutfitDesk();
+}
+
 function renderCustomer(profile) {
   return `<div class="page">
     ${crumbs([{ href: "/", label: "Home" }, { label: t("帳戶") }])}
@@ -1364,6 +1603,7 @@ function renderCustomer(profile) {
     ${configBanner()}
     <p class="account-copy">${t("這是你自己的帳戶。角色是顧客。")}${tierSentence(profile)}${lang === "en" ? " " : ""}${t("這裡不會列出其他人。")}</p>
     ${profileDl(profile, t("顧客"))}
+    <section class="account-section"><h2>${t("我的訂單")}</h2><div id="my-orders"><p class="fine">${t("讀取中。")}</p></div></section>
     ${logoutButton()}
   </div>`;
 }
@@ -1381,13 +1621,17 @@ function renderSignedInWithoutProfile() {
 function renderAccount() {
   const profile = auth.getProfile();
   const session = auth.getSession();
-  if (profile?.role === "super_admin") {
+  if (isStaffProfile(profile)) {
     if (params().get("view") === "overview") {
       document.title = t("營運數據 — BiJulia");
       return renderOverview(profile);
     }
     document.title = t("核准訂單 — BiJulia");
     return renderAdmin(profile);
+  }
+  if (isContentEditor(profile)) {
+    document.title = t("Outfit — BiJulia");
+    return renderEditor(profile);
   }
   if (profile?.role === "pending") {
     document.title = t("帳戶 — BiJulia");
@@ -1450,11 +1694,27 @@ async function loadAdminLists() {
   const outfits = await auth.listOutfits();
   if (token !== adminLoad) return;
   if (outfits.ok) uploadedOutfits = outfits.rows;
+  const activity = await auth.listActivity();
+  if (token !== adminLoad) return;
   current.innerHTML = `
     <section class="account-section"><h2>${t("待核准訂單")}</h2>${orderNote}${waiting.length ? "" : `<p class="fine">${t("目前沒有待核准的訂單。")}</p>`}${ordersTable(waiting, "approve")}</section>
     <section class="account-section"><h2>${t("已核准訂單")}</h2>${ordersTable(approved, "notice")}</section>
     <section class="account-section"><h2>${t("訂單紀錄")}</h2>${ordersTable(recorded, "record")}</section>
-    <section class="account-section"><h2>${t("顧客")}</h2><p class="fine">${t("直接改會員等級。一般顧客沒有優惠。一般會員是在社群分享商品後，下次免運。買過三次會變成高級，作品 9 折，而且免運。")}</p>${peopleTable(customers)}</section>
+    <section class="account-section"><h2>${t("匯出訂單")}</h2>
+      <form class="overview-filter" id="csv-export">
+        <label>${t("開始日期")}<input name="start" type="date"></label>
+        <label>${t("結束日期")}<input name="end" type="date"></label>
+        <label>${t("訂單狀態")}<select name="status">
+          <option value="all">${t("全部")}</option>
+          <option value="pending">${t("待審核")}</option>
+          <option value="approved">${t("已核准")}</option>
+          <option value="recorded">${t("訂單紀錄")}</option>
+        </select></label>
+        <button class="btn" type="submit">${t("匯出 CSV")}</button>
+      </form>
+    </section>
+    <section class="account-section"><h2>${t("操作紀錄")}</h2><div id="activity-log"><p class="fine">${t("讀取中。")}</p></div></section>
+    <section class="account-section"><h2>${t("顧客")}</h2><p class="fine">${t("直接改會員等級。一般顧客沒有優惠。一般會員是在社群分享商品後，下次免運。買過三次會變成高級，作品 9 折，而且免運。")}</p><p class="fine">${auth.getProfile()?.role === "super_admin" ? t("只有最高管理者可以改角色。顧客可以改成內容編輯或管理者。管理者不能改角色，也不能變成最高管理者。") : t("你是管理者，可以處理訂單和商品。不能改別人的角色。")}</p>${peopleTable(customers)}</section>
     <section class="account-section"><h2>${t("存貨")}</h2><p class="fine">${t("改數量後按儲存。0 就是售完。貼紙要分顏色填。按編輯，作品會出現在下面的新商品，可以改完再儲存。下架後商店不再顯示。")}</p>${stockTable()}</section>
     <section class="account-section" id="catalog-editor"><h2>${t("新商品")}</h2>
       <p class="fine" id="catalog-editing"></p>
@@ -1479,6 +1739,8 @@ async function loadAdminLists() {
     </section>
     ${outfitEditor()}
   `;
+  const activityBox = document.getElementById("activity-log");
+  if (activityBox) activityBox.innerHTML = activityTable(activity.ok ? activity.rows : []);
 }
 
 function outfitEditor() {
@@ -1492,7 +1754,7 @@ function outfitEditor() {
     ? `<div class="account-table-wrap"><table class="account-table"><thead><tr><th>${t("照片")}</th><th>${t("名稱")}</th><th></th></tr></thead><tbody>${rows}</tbody></table></div>`
     : "";
   return `<section class="account-section" id="outfit-editor"><h2>${t("上架 Outfit")}</h2>
-    <p class="fine">${t("只有管理者可以加穿搭照。上架後會出現在 Outfit。")}</p>
+    <p class="fine">${t("內容編輯和管理者可以加穿搭照。上架後會出現在 Outfit。")}</p>
     <form class="account-form" id="outfit-form">
       <label class="field"><span>${t("名稱")}</span><input name="name" type="text" required></label>
       <label class="field"><span>${t("連結作品")}</span>
@@ -1517,7 +1779,7 @@ function ordersTable(rows, mode) {
         <td>${esc(row.name || "—")} / ${esc(row.phone || "—")}</td>
         <td>${esc(row.gmail || "—")} / ${esc(row.store || "—")}</td>
         <td>${esc(orderItems(row.items))}</td>
-        <td>${ntd(Number(row.total) || 0)}</td>
+        <td>${ntd(Number(row.total) || 0)}<br><span class="fine">${esc(row.payment_status === "confirmed" ? t("已確認匯款") : t("尚未確認匯款"))}</span></td>
         ${mode === "approve"
           ? `<td><button class="btn" type="button" data-approve-order="${esc(row.id || "")}">${t("核准")}</button></td>`
           : mode === "notice"
@@ -1680,6 +1942,101 @@ function applyCatalog(rows) {
   }
 }
 
+function paymentWords(status) {
+  return status === "confirmed" ? t("已確認匯款") : t("尚未確認匯款");
+}
+
+function activityLabel(action) {
+  const labels = {
+    product_created: t("新增商品"),
+    product_updated: t("修改商品"),
+    product_removed: t("下架商品"),
+    inventory_updated: t("更新存貨"),
+    order_created: t("建立訂單"),
+    payment_confirmed: t("確認匯款"),
+    order_approved: t("核准訂單"),
+    order_completed: t("完成訂單"),
+    role_updated: t("變更角色"),
+  };
+  return labels[action] || action;
+}
+
+function activityTable(rows) {
+  if (!rows.length) return `<p class="fine">${t("還沒有操作紀錄。執行 profiles.sql 之後，新的操作才會記在這裡。")}</p>`;
+  const body = rows.map((row) => `<tr>
+    <td>${esc(taipeiStamp(row.created_at))}</td>
+    <td>${esc(row.actor_role || "—")}</td>
+    <td>${esc(activityLabel(row.action))}</td>
+    <td>${esc(row.target_table || "")} ${esc(row.target_id || "")}</td>
+  </tr>`).join("");
+  return `<div class="account-table-wrap"><table class="account-table"><thead><tr><th>${t("時間")}</th><th>${t("角色")}</th><th>${t("操作")}</th><th>${t("對象")}</th></tr></thead><tbody>${body}</tbody></table></div>`;
+}
+
+function csvCell(value) {
+  const text = String(value ?? "");
+  const safe = /^[=+\-@\t\r]/.test(text) ? `'${text}` : text;
+  return `"${safe.replace(/"/g, '""')}"`;
+}
+
+function exportOrdersCsv(form) {
+  const data = new FormData(form);
+  const start = String(data.get("start") || "");
+  const end = String(data.get("end") || "");
+  const status = String(data.get("status") || "all");
+  const rows = adminOrders.filter((row) => {
+    if (status !== "all" && row.status !== status) return false;
+    const day = taipeiDay(row.created_at);
+    if (start && day < start) return false;
+    if (end && day > end) return false;
+    return true;
+  });
+  const header = ["order_id", "date", "status", "payment_status", "items", "shipping_twd", "total_twd"];
+  const lines = [header.join(",")];
+  rows.forEach((row) => {
+    const items = Array.isArray(row.items) ? row.items.map((item) => `${item.name || ""} x ${item.qty || 1}`).join("; ") : "";
+    lines.push([
+      row.id,
+      taipeiStamp(row.created_at),
+      row.status,
+      row.payment_status === "confirmed" ? "confirmed" : "unpaid",
+      items,
+      row.shipping,
+      row.total,
+    ].map(csvCell).join(","));
+  });
+  const blob = new Blob([`\uFEFF${lines.join("\r\n")}`], { type: "text/csv;charset=utf-8" });
+  const link = document.createElement("a");
+  link.href = URL.createObjectURL(blob);
+  link.download = "bijulia-orders.csv";
+  link.click();
+  URL.revokeObjectURL(link.href);
+}
+
+async function loadMyOrders() {
+  const box = document.getElementById("my-orders");
+  if (!box) return;
+  const result = await auth.listMyOrders();
+  const current = document.getElementById("my-orders");
+  if (!current) return;
+  if (!result.ok) {
+    current.innerHTML = `<p class="fine">${t("讀不到訂單。")}</p>`;
+    return;
+  }
+  if (!result.rows.length) {
+    current.innerHTML = `<p class="fine">${t("還沒有訂單。")}</p>`;
+    return;
+  }
+  const body = result.rows.map((row) => `<tr>
+    <td>${esc(taipeiStamp(row.created_at))}</td>
+    <td>${esc(orderItems(row.items))}</td>
+    <td>${ntd(Number(row.shipping) || 0)}</td>
+    <td>${ntd(Number(row.total) || 0)}</td>
+    <td>${esc(row.status === "recorded" ? t("訂單紀錄") : row.status === "approved" ? t("已核准") : t("待審核"))}</td>
+    <td>${esc(paymentWords(row.payment_status))}</td>
+  </tr>`).join("");
+  current.innerHTML = `<div class="account-table-wrap"><table class="account-table"><thead><tr><th>${t("時間")}</th><th>${t("作品")}</th><th>${t("運費")}</th><th>${t("合計")}</th><th>${t("訂單狀態")}</th><th>${t("匯款")}</th></tr></thead><tbody>${body}</tbody></table></div>`;
+}
+
 function orderItems(items) {
   if (!Array.isArray(items) || !items.length) return "—";
   return items.map((item) => `${item.name || t("作品")} × ${item.qty || 1}`).join(tx("、", ", "));
@@ -1746,6 +2103,33 @@ async function sendOrderNotice(button) {
   }
   if (note) note.textContent = t("確認信已寄給顧客。這筆訂單已放進訂單紀錄。");
   await loadAdminLists();
+}
+
+async function saveAccountRole(button) {
+  const note = document.getElementById("admin-note");
+  const requested = button.getAttribute("data-role-value");
+  const next = requested === "administrator" || requested === "content_editor" ? requested : "customer";
+  const row = button.closest("tr");
+  const choices = row ? [...row.querySelectorAll("[data-set-role]")] : [button];
+  choices.forEach((el) => { el.disabled = true; });
+  const result = await auth.setAccountRole(button.getAttribute("data-set-role"), next);
+  if (!result.ok) {
+    choices.forEach((el) => { el.disabled = el.classList.contains("is-on"); });
+    if (note) note.textContent = result.message || t("角色沒有改成。");
+    return;
+  }
+  choices.forEach((el) => {
+    const on = el.getAttribute("data-role-value") === next;
+    el.classList.toggle("is-on", on);
+    el.disabled = on;
+  });
+  if (note) {
+    note.textContent = next === "administrator"
+      ? t("已改成管理者。可以核准訂單和改商品，不能改角色。")
+      : next === "content_editor"
+        ? t("已改成內容編輯。負責 Outfit，也可以買東西，不能管商品和別人的訂單。")
+        : t("已改回顧客。不能進入後台。");
+  }
 }
 
 async function saveMemberTier(button) {
@@ -1823,11 +2207,16 @@ function renderMain() {
     video.muted = true;
     video.play().catch(() => {});
   }
-  if (page === "account" && auth.getProfile()?.role === "super_admin") {
+  if (page === "account" && isStaffProfile()) {
     loadAdminLists();
     loadOverview();
   }
+  if (page === "account" && (auth.getProfile()?.role === "customer" || isContentEditor())) loadMyOrders();
+  if (page === "account" && isContentEditor()) loadOutfitDesk();
   syncAccountLogin();
+  if (page === "checkout") {
+    loadSeven().then(() => paintStoreList()).catch(() => paintStoreList());
+  }
 }
 
 function drawerHtml() {
@@ -1853,7 +2242,13 @@ function accountLinksHtml() {
   const profile = auth.getProfile();
   const here = currentPath().startsWith("/account");
   if (profile || auth.getSession()) {
-    const label = profile?.role === "super_admin" ? t("管理者") : t("帳戶");
+    const label = profile?.role === "super_admin"
+      ? tx("最高管理者", "Super Admin")
+      : profile?.role === "administrator"
+        ? tx("管理者", "Administrator")
+        : profile?.role === "content_editor"
+          ? tx("內容編輯", "Content Editor")
+          : t("帳戶");
     return `<a href="/account/"${here ? ' aria-current="page"' : ""}>${label}</a>`;
   }
   const view = accountView();
@@ -1872,7 +2267,13 @@ function refreshAccountChrome() {
     const profile = auth.getProfile();
     const here = currentPath().startsWith("/account");
     if (profile || auth.getSession()) {
-      headerLogin.textContent = profile?.role === "super_admin" ? "Admin" : "Account";
+      headerLogin.textContent = profile?.role === "super_admin"
+        ? "Super Admin"
+        : profile?.role === "administrator"
+          ? "Administrator"
+          : profile?.role === "content_editor"
+            ? "Content Editor"
+            : "Account";
       headerLogin.href = "/account/";
     } else {
       headerLogin.textContent = "Login";
@@ -2085,6 +2486,7 @@ function orderSnapshot(data) {
       price: product.price * item.qty,
       currency: product.currency,
       category: product.category || "",
+      color: item.color || "",
     };
   }).filter(Boolean);
   const sums = totals();
@@ -2140,6 +2542,12 @@ function onClick(event) {
     saveMemberTier(tierButton);
     return;
   }
+  const roleButton = event.target.closest("[data-set-role]");
+  if (roleButton) {
+    event.preventDefault();
+    saveAccountRole(roleButton);
+    return;
+  }
   const stockButton = event.target.closest("[data-save-stock]");
   if (stockButton) {
     event.preventDefault();
@@ -2180,6 +2588,10 @@ function onClick(event) {
   if (overviewButton) {
     event.preventDefault();
     const action = overviewButton.getAttribute("data-overview");
+    if (action === "refresh") {
+      loadOverview();
+      return;
+    }
     if (action === "reset") {
       overviewState.preset = "month";
       applyOverviewDates(presetRange("month").start, presetRange("month").end, "month");
@@ -2509,7 +2921,7 @@ async function uploadOutfit(form) {
   if (result.row) uploadedOutfits = uploadedOutfits.concat(result.row);
   form.reset();
   if (note) note.textContent = tx(`${name} 已上架到 Outfit。`, `${name} is now in Outfits.`);
-  loadAdminLists();
+  refreshOutfitDesk();
 }
 
 async function setOutfitRow(button) {
@@ -2527,7 +2939,7 @@ async function setOutfitRow(button) {
   }
   const name = (result.row && result.row.name) || (current && current.name) || t("這張穿搭");
   if (note) note.textContent = listed ? tx(`${name} 已上架。`, `${name} is listed.`) : tx(`${name} 已從 Outfit 拿下。`, `${name} was taken off Outfits.`);
-  loadAdminLists();
+  refreshOutfitDesk();
 }
 
 async function uploadProduct(form) {
@@ -2624,8 +3036,18 @@ async function onSubmit(event) {
     note.textContent = t("Gmail 已打開。請按寄出，補貨後才會寄到這個地址。");
     return;
   }
+  if (event.target.id === "csv-export") {
+    event.preventDefault();
+    exportOrdersCsv(event.target);
+    return;
+  }
   if (event.target.id === "request-form") {
     event.preventDefault();
+    if (!canPlaceOrder()) {
+      const note = event.target.querySelector(".form-note");
+      if (note) note.textContent = t("這個帳號不能下單。");
+      return;
+    }
     const data = Object.fromEntries(new FormData(event.target).entries());
     const note = event.target.querySelector(".form-note");
     const phone = String(data.phone || "").replace(/\D/g, "");
@@ -2640,11 +3062,19 @@ async function onSubmit(event) {
       return;
     }
     data.gmail = gmail;
-    if (!String(data.name || "").trim() || !String(data.store || "").trim()) {
-      note.textContent = t("姓名和 7-11 店名都要填。");
+    if (!String(data.name || "").trim()) {
+      note.textContent = t("請留下姓名。");
       return;
     }
+    if (!sevenValues || !sevenValues.has(String(data.store || ""))) {
+      note.textContent = sevenStores
+        ? t("請從清單選一間 7-ELEVEN。")
+        : t("門市清單沒有載入。");
+      return;
+    }
+    if (!event.target.dataset.token) event.target.dataset.token = crypto.randomUUID();
     const order = orderSnapshot(data);
+    order.clientToken = event.target.dataset.token;
     const button = event.target.querySelector("button[type=submit]");
     if (button) button.disabled = true;
     note.textContent = t("送出中。");
@@ -2748,6 +3178,18 @@ function onChange(event) {
 }
 
 function onInput(event) {
+  if (event.target.id === "store-search") {
+    sevenPick.query = event.target.value;
+    const selectedName = sevenPick.value ? sevenPick.value.slice(0, sevenPick.value.indexOf("（")) : "";
+    if (sevenPick.query !== selectedName) clearStorePick();
+    sevenOpen = storeQueryKey(sevenPick.query).length > 0;
+    sevenActive = 0;
+    if (!sevenStores && sevenOpen) {
+      loadSeven().then(() => paintStoreList()).catch(() => paintStoreList());
+    }
+    paintStoreList();
+    return;
+  }
   if (event.target.id === "q") renderSearch(event.target.value);
   if (event.target.matches("[data-qty-input]")) {
     const max = Number(event.target.parentElement.dataset.max || 5);
@@ -2758,6 +3200,41 @@ function onInput(event) {
 }
 
 function onKey(event) {
+  if (event.target.id === "store-search") {
+    if (event.key === "ArrowDown" || event.key === "ArrowUp") {
+      if (!storeQueryKey(sevenPick.query)) return;
+      if (!sevenOpen) {
+        event.preventDefault();
+        sevenOpen = true;
+        sevenActive = event.key === "ArrowUp" ? -1 : 0;
+        const finish = () => {
+          const count = Math.min(12, searchSeven(sevenPick.query).length);
+          if (sevenActive < 0) sevenActive = Math.max(0, count - 1);
+          paintStoreList();
+        };
+        if (!sevenStores) loadSeven().then(finish).catch(finish);
+        else finish();
+        return;
+      }
+      if (!sevenHits.length) return;
+      event.preventDefault();
+      const step = event.key === "ArrowDown" ? 1 : -1;
+      sevenActive = (sevenActive + step + sevenHits.length) % sevenHits.length;
+      paintStoreList();
+      return;
+    }
+    if (event.key === "Enter" && sevenOpen && sevenHits.length && !event.isComposing) {
+      event.preventDefault();
+      chooseStore(sevenHits[sevenActive] ?? sevenHits[0]);
+      return;
+    }
+    if (event.key === "Escape" && sevenOpen) {
+      event.preventDefault();
+      sevenOpen = false;
+      paintStoreList();
+      return;
+    }
+  }
   if (loginUi.open && event.key === "Tab") {
     trapLoginTab(event);
     return;
@@ -2892,6 +3369,18 @@ function boot() {
     if (target) target.scrollIntoView();
   }
   document.addEventListener("click", onClick);
+  document.addEventListener("pointerdown", (event) => {
+    const option = event.target.closest("[data-store]");
+    if (option) {
+      event.preventDefault();
+      chooseStore(Number(option.dataset.store));
+      return;
+    }
+    if (sevenOpen && !event.target.closest(".store-field")) {
+      sevenOpen = false;
+      paintStoreList();
+    }
+  });
   document.addEventListener("submit", onSubmit);
   document.addEventListener("change", onChange);
   document.addEventListener("input", onInput);
@@ -2910,14 +3399,47 @@ function boot() {
     bindColorSwipes();
     refreshChrome();
   });
+  const cartSync = { id: "", quiet: false, timer: 0 };
+  function mergeCarts(local, remote) {
+    const map = new Map();
+    [...remote, ...local].forEach((item) => {
+      if (!item || typeof item.slug !== "string") return;
+      const qty = Math.round(Number(item.qty));
+      if (!qty || qty < 1) return;
+      const color = item.color || "";
+      const key = `${item.slug}|${color}`;
+      const prev = map.get(key);
+      if (!prev || qty > prev.qty) map.set(key, color ? { slug: item.slug, qty, color } : { slug: item.slug, qty });
+    });
+    return [...map.values()];
+  }
+  async function pullCart() {
+    const profile = auth.getProfile();
+    if (!profile?.id || cartSync.id === profile.id) return;
+    cartSync.id = profile.id;
+    const remote = await auth.loadCart();
+    if (!remote.ok) return;
+    const local = store.getCart();
+    const merged = mergeCarts(local, remote.items);
+    if (!merged.length && local.length) return;
+    cartSync.quiet = true;
+    store.replaceCart(merged);
+    cartSync.quiet = false;
+    if (remote.items.length || store.getCart().length) auth.saveCart(store.getCart());
+  }
   store.subscribe(() => {
     if (page === "cart" || page === "checkout") renderMain();
     refreshChrome();
+    if (cartSync.quiet || !auth.getProfile()?.id) return;
+    clearTimeout(cartSync.timer);
+    cartSync.timer = setTimeout(() => auth.saveCart(store.getCart()), 400);
   });
   auth.onChange(() => {
     authReady = true;
     if ((auth.getProfile() || auth.getSession()) && loginUi.open) closeLoginDialog({ restore: false });
-    if (page === "account" || page === "cart") renderMain();
+    if (!auth.getProfile()) cartSync.id = "";
+    else pullCart();
+    if (page === "account" || page === "cart" || page === "checkout") renderMain();
     refreshChrome();
   });
   auth.init();

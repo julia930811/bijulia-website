@@ -57,6 +57,25 @@ function eachDay(start, end) {
   return days;
 }
 
+function weekStart(iso) {
+  const [year, month, day] = iso.split("-").map(Number);
+  const date = new Date(Date.UTC(year, month - 1, day));
+  const weekday = date.getUTCDay();
+  const offset = weekday === 0 ? -6 : 1 - weekday;
+  date.setUTCDate(date.getUTCDate() + offset);
+  return date.toISOString().slice(0, 10);
+}
+
+function groupTrend(days, mode) {
+  if (mode === "day") return days;
+  const totals = new Map();
+  days.forEach((point) => {
+    const key = mode === "month" ? point.day.slice(0, 7) : weekStart(point.day);
+    totals.set(key, (totals.get(key) || 0) + point.amount);
+  });
+  return [...totals.entries()].map(([day, amount]) => ({ day, amount }));
+}
+
 function lineAmount(item) {
   const amount = Number(item && item.price);
   return Number.isFinite(amount) ? amount : 0;
@@ -90,6 +109,7 @@ export function analyze(orders, range, products) {
     if (within(order.approved_at, start, end)) salesOrders.push(order);
   });
   let sales = 0;
+  let units = 0;
   const byCategory = new Map();
   list.forEach((product) => {
     if (product.category) byCategory.set(String(product.category), 0);
@@ -101,7 +121,9 @@ export function analyze(orders, range, products) {
     const items = Array.isArray(order.items) ? order.items : [];
     items.forEach((item) => {
       const amount = lineAmount(item);
+      const qty = Number(item && item.qty);
       sales += amount;
+      if (Number.isFinite(qty) && qty > 0) units += qty;
       const found = categoryOf(item, list);
       if (found.current) usedCurrentCategory = true;
       byCategory.set(found.category, (byCategory.get(found.category) || 0) + amount);
@@ -115,11 +137,10 @@ export function analyze(orders, range, products) {
     .map(([category, amount]) => ({ category, amount }))
     .filter((row) => row.category !== "uncategorized" || row.amount > 0)
     .sort((a, b) => b.amount - a.amount || a.category.localeCompare(b.category));
-  const statusSlices = [
-    { key: "pending", count: pendingCount },
-    { key: "approved", count: rows.filter((order) => order.status === "approved" && order.approved_at && within(order.approved_at, start, end)).length },
-    { key: "recorded", count: rows.filter((order) => order.status === "recorded" && order.approved_at && within(order.approved_at, start, end)).length },
-  ];
+  const statusSlices = ["pending", "approved", "recorded"].map((key) => ({
+    key,
+    count: rows.filter((order) => order.status === key && within(order.created_at, start, end)).length,
+  }));
   let trendStart = start;
   let trendEnd = end;
   if (!trendStart || !trendEnd) {
@@ -127,10 +148,13 @@ export function analyze(orders, range, products) {
     trendStart = days[0] || "";
     trendEnd = days[days.length - 1] || "";
   }
-  const trend = eachDay(trendStart, trendEnd).map((day) => ({ day, amount: byDay.get(day) || 0 }));
+  const daily = eachDay(trendStart, trendEnd).map((day) => ({ day, amount: byDay.get(day) || 0 }));
+  const trendMode = daily.length > 90 ? "month" : daily.length > 31 ? "week" : "day";
+  const trend = groupTrend(daily, trendMode);
   const waiting = rows.filter((order) => order.status === "pending").length;
   return {
     sales,
+    units,
     approvedCount,
     average,
     pendingCount,
@@ -139,6 +163,7 @@ export function analyze(orders, range, products) {
     categories,
     statusSlices,
     trend,
+    trendMode,
     waiting,
   };
 }

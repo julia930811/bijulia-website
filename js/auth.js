@@ -1,5 +1,5 @@
 import { SUPABASE_ANON_KEY, SUPABASE_URL } from "./supabase.env.js?v=2";
-import { t } from "./lang.js?v=1";
+import { t } from "./lang.js?v=11";
 
 const FULL_COLUMNS = "id, email, role, created_at, name, phone, address, tier, purchase_history";
 const CORE_COLUMNS = "id, email, role, created_at";
@@ -11,6 +11,23 @@ const listeners = new Set();
 
 function clean(value) {
   return String(value || "").trim();
+}
+
+function isSuperAdmin() {
+  return profile?.role === "super_admin";
+}
+
+function isStaff() {
+  return profile?.role === "administrator" || isSuperAdmin();
+}
+
+function isOutfitEditor() {
+  return profile?.role === "content_editor" || isStaff();
+}
+
+function canPlaceOrder() {
+  if (!profile) return true;
+  return profile.role === "customer" || profile.role === "pending" || profile.role === "content_editor";
 }
 
 export function isConfigured() {
@@ -56,6 +73,17 @@ function asHistory(value) {
     }
   }
   return [];
+}
+
+function orderError(error) {
+  const raw = `${error?.message || ""} ${error?.details || ""}`;
+  if (/insufficient stock/i.test(raw)) return t("存貨不夠，訂單沒有送出。");
+  if (/invalid phone/i.test(raw)) return t("電話要是 09 開頭的十個數字。");
+  if (/invalid gmail/i.test(raw)) return t("請留下 Gmail。");
+  if (/invalid recipient/i.test(raw)) return t("姓名和 7-11 店名都要填。");
+  if (/invalid color|unavailable|invalid item|order needs items/i.test(raw)) return t("有一件不能下單。請回購物袋再確認。");
+  if (/role cannot order/i.test(raw)) return t("這個帳號不能下單。");
+  return chineseAuthError(error);
 }
 
 function chineseAuthError(error) {
@@ -205,7 +233,7 @@ export async function logoutAccount() {
 
 export async function listProfiles() {
   if (!isConfigured()) return { ok: false, code: "unconfigured", rows: [] };
-  if (!profile || profile.role !== "super_admin") {
+  if (!isStaff()) {
     return { ok: false, code: "forbidden", message: t("這個帳號不能讀取其他人的資料。"), rows: [] };
   }
   try {
@@ -223,9 +251,10 @@ export async function listProfiles() {
 
 export async function placeOrder(order) {
   if (!isConfigured()) return { ok: false, code: "unconfigured" };
+  if (!canPlaceOrder()) return { ok: false, message: t("這個帳號不能下單。") };
   try {
     const supabase = await sdk();
-    const { error } = await supabase.from("orders").insert({
+    const row = {
       name: clean(order.name),
       phone: clean(order.phone),
       gmail: clean(order.gmail),
@@ -234,8 +263,17 @@ export async function placeOrder(order) {
       shipping: Number(order.shipping) || 0,
       total: Number(order.total) || 0,
       status: "pending",
-    });
-    if (error) return { ok: false, code: "auth", message: chineseAuthError(error) };
+    };
+    if (order.clientToken) row.client_token = order.clientToken;
+    let { error } = await supabase.from("orders").insert(row);
+    if (error && order.clientToken && /client_token|schema cache|column/i.test(`${error.message || ""} ${error.details || ""}`)) {
+      delete row.client_token;
+      ({ error } = await supabase.from("orders").insert(row));
+    }
+    if (error && /duplicate key|unique constraint|orders_client_token/i.test(`${error.message || ""} ${error.details || ""}`)) {
+      return { ok: true };
+    }
+    if (error) return { ok: false, code: "auth", message: orderError(error) };
     return { ok: true };
   } catch {
     return { ok: false, code: "auth", message: t("連不上 Supabase，訂單沒有送出。") };
@@ -244,15 +282,21 @@ export async function placeOrder(order) {
 
 export async function listOrders() {
   if (!isConfigured()) return { ok: false, code: "unconfigured", rows: [] };
-  if (!profile || profile.role !== "super_admin") {
+  if (!isStaff()) {
     return { ok: false, code: "forbidden", message: t("只有管理者可以讀取訂單。"), rows: [] };
   }
   try {
     const supabase = await sdk();
-    const full = "id, created_at, approved_at, name, phone, gmail, store, items, shipping, total, status";
+    const full = "id, created_at, approved_at, name, phone, gmail, store, items, shipping, total, status, payment_status";
+    const mid = "id, created_at, approved_at, name, phone, gmail, store, items, shipping, total, status";
     const base = "id, created_at, name, phone, gmail, store, items, shipping, total, status";
     let result = await supabase.from("orders").select(full).order("created_at", { ascending: false });
-    if (result.error && /approved_at|schema cache|column/i.test(`${result.error.message || ""} ${result.error.details || ""}`)) {
+    const first = `${result.error?.message || ""} ${result.error?.details || ""}`;
+    if (result.error && /payment_status|schema cache|column/i.test(first)) {
+      result = await supabase.from("orders").select(mid).order("created_at", { ascending: false });
+    }
+    const second = `${result.error?.message || ""} ${result.error?.details || ""}`;
+    if (result.error && /approved_at|schema cache|column/i.test(second)) {
       result = await supabase.from("orders").select(base).order("created_at", { ascending: false });
     }
     if (result.error) return { ok: false, code: "auth", message: chineseAuthError(result.error), rows: [] };
@@ -262,9 +306,82 @@ export async function listOrders() {
   }
 }
 
+export async function listDashboardOrders() {
+  if (!isConfigured()) return { ok: false, code: "unconfigured", rows: [] };
+  if (!isStaff()) return { ok: false, code: "forbidden", rows: [] };
+  try {
+    const supabase = await sdk();
+    const columns = "id, created_at, approved_at, status, payment_status, items, shipping, total";
+    let result = await supabase.from("orders").select(columns).order("created_at", { ascending: false });
+    if (result.error && /payment_status|approved_at|schema cache|column/i.test(`${result.error.message || ""} ${result.error.details || ""}`)) {
+      result = await supabase.from("orders").select("id, created_at, approved_at, status, items, shipping, total").order("created_at", { ascending: false });
+    }
+    if (result.error) return { ok: false, code: "auth", message: chineseAuthError(result.error), rows: [] };
+    return { ok: true, rows: result.data || [] };
+  } catch {
+    return { ok: false, code: "auth", rows: [] };
+  }
+}
+
+export async function listMyOrders() {
+  if (!isConfigured() || !session) return { ok: false, rows: [] };
+  try {
+    const supabase = await sdk();
+    let result = await supabase.from("orders").select("id, created_at, items, shipping, total, status, payment_status").order("created_at", { ascending: false });
+    if (result.error && /payment_status|schema cache|column/i.test(`${result.error.message || ""} ${result.error.details || ""}`)) {
+      result = await supabase.from("orders").select("id, created_at, items, shipping, total, status").order("created_at", { ascending: false });
+    }
+    if (result.error) return { ok: false, rows: [] };
+    return { ok: true, rows: result.data || [] };
+  } catch {
+    return { ok: false, rows: [] };
+  }
+}
+
+export async function listActivity() {
+  if (!isConfigured()) return { ok: false, rows: [] };
+  if (!isStaff()) return { ok: false, rows: [] };
+  try {
+    const supabase = await sdk();
+    const result = await supabase.from("activity_log").select("id, created_at, actor_role, action, target_table, target_id").order("created_at", { ascending: false }).limit(40);
+    if (result.error) return { ok: false, rows: [] };
+    return { ok: true, rows: result.data || [] };
+  } catch {
+    return { ok: false, rows: [] };
+  }
+}
+
+export async function loadCart() {
+  if (!isConfigured() || !profile?.id) return { ok: false, items: [] };
+  try {
+    const supabase = await sdk();
+    const result = await supabase.from("carts").select("items").eq("customer_id", profile.id).maybeSingle();
+    if (result.error) return { ok: false, items: [] };
+    const items = Array.isArray(result.data?.items) ? result.data.items : [];
+    return { ok: true, items };
+  } catch {
+    return { ok: false, items: [] };
+  }
+}
+
+export async function saveCart(items) {
+  if (!isConfigured() || !profile?.id) return { ok: false };
+  try {
+    const supabase = await sdk();
+    const result = await supabase.from("carts").upsert({
+      customer_id: profile.id,
+      items,
+      updated_at: new Date().toISOString(),
+    });
+    return { ok: !result.error };
+  } catch {
+    return { ok: false };
+  }
+}
+
 export async function approveOrder(id) {
   if (!isConfigured()) return { ok: false, code: "unconfigured" };
-  if (!profile || profile.role !== "super_admin") {
+  if (!isStaff()) {
     return { ok: false, code: "forbidden", message: t("只有管理者可以核准訂單。") };
   }
   try {
@@ -320,7 +437,7 @@ export async function approveOrder(id) {
 
 export async function sendOrderConfirmation(id) {
   if (!isConfigured()) return { ok: false, code: "unconfigured" };
-  if (!profile || profile.role !== "super_admin") return { ok: false, code: "forbidden" };
+  if (!isStaff()) return { ok: false, code: "forbidden" };
   try {
     const supabase = await sdk();
     const { data, error } = await supabase.functions.invoke("send-order-confirmation", {
@@ -349,7 +466,7 @@ export async function sendOrderConfirmation(id) {
 
 export async function recordOrderNotice(id) {
   if (!isConfigured()) return { ok: false, code: "unconfigured", message: t("沒有接上 Supabase。") };
-  if (!profile || profile.role !== "super_admin") {
+  if (!isStaff()) {
     return { ok: false, code: "forbidden", message: t("只有管理者可以寄完成通知。") };
   }
   try {
@@ -379,7 +496,7 @@ export async function recordOrderNotice(id) {
 
 export async function setMemberTier(id, tier) {
   if (!isConfigured()) return { ok: false, code: "unconfigured", message: t("沒有接上 Supabase，會員等級沒有改成。") };
-  if (!profile || profile.role !== "super_admin") {
+  if (!isStaff()) {
     return { ok: false, code: "forbidden", message: t("只有管理者可以調整會員等級。") };
   }
   const next = tier === "高級" || tier === "一般會員" || tier === "一般顧客" ? tier : "一般顧客";
@@ -407,10 +524,39 @@ export async function setMemberTier(id, tier) {
   }
 }
 
+export async function setAccountRole(id, role) {
+  if (!isConfigured()) return { ok: false, message: t("沒有接上 Supabase。") };
+  if (!isSuperAdmin()) return { ok: false, message: t("只有最高管理者可以改角色。") };
+  const next = role === "administrator" || role === "content_editor" ? role : "customer";
+  try {
+    const supabase = await sdk();
+    const { data, error } = await supabase
+      .from("profiles")
+      .update({ role: next })
+      .eq("id", id)
+      .neq("role", "super_admin")
+      .select("id, role")
+      .maybeSingle();
+    if (error) {
+      const raw = `${error.message || ""} ${error.details || ""}`;
+      const message = /role|check constraint|only super_admin|only the owner|owner stays/i.test(raw)
+        ? t("角色沒有改成。請先在 Supabase 執行 profiles.sql。")
+        : chineseAuthError(error);
+      return { ok: false, message };
+    }
+    if (!data || data.role !== next) {
+      return { ok: false, message: t("角色沒有改成。") };
+    }
+    return { ok: true, role: next };
+  } catch {
+    return { ok: false, message: t("連不上 Supabase，角色沒有變更。") };
+  }
+}
+
 export async function approveCustomer(id) {
   if (!isConfigured()) return { ok: false, code: "unconfigured" };
-  if (!profile || profile.role !== "super_admin") {
-    return { ok: false, code: "forbidden", message: t("只有管理者可以核准。") };
+  if (!isSuperAdmin()) {
+    return { ok: false, code: "forbidden", message: t("只有最高管理者可以改角色。") };
   }
   try {
     const supabase = await sdk();
@@ -525,7 +671,7 @@ function wholeCount(value) {
 
 export async function saveStock(product, stock) {
   if (!isConfigured()) return { ok: false, message: t("沒有接上 Supabase。") };
-  if (profile?.role !== "super_admin") return { ok: false, message: t("只有管理者可以改存貨。") };
+  if (!isStaff()) return { ok: false, message: t("只有管理者可以改存貨。") };
   const perColor = Boolean(product.colors && product.colors.length && stock && typeof stock === "object");
   let next = null;
   let colorStock = null;
@@ -576,7 +722,7 @@ function productSlug(name, taken) {
 
 export async function createProduct({ name, price, stock, category, description, file, taken }) {
   if (!isConfigured()) return { ok: false, message: t("沒有接上 Supabase。") };
-  if (profile?.role !== "super_admin") return { ok: false, message: t("只有管理者可以上傳商品。") };
+  if (!isStaff()) return { ok: false, message: t("只有管理者可以上傳商品。") };
   const slug = productSlug(name, taken);
   const ext = String(file?.name || "photo.jpg").split(".").pop().toLowerCase().replace(/[^a-z0-9]/g, "") || "jpg";
   const path = `${slug}-${Date.now()}.${ext}`;
@@ -608,7 +754,7 @@ export async function createProduct({ name, price, stock, category, description,
 
 export async function updateProduct({ product, name, price, stock, category, description, file }) {
   if (!isConfigured()) return { ok: false, message: t("沒有接上 Supabase。") };
-  if (profile?.role !== "super_admin") return { ok: false, message: t("只有管理者可以改商品。") };
+  if (!isStaff()) return { ok: false, message: t("只有管理者可以改商品。") };
   let image = product.image || "";
   try {
     const supabase = await sdk();
@@ -644,7 +790,7 @@ export async function updateProduct({ product, name, price, stock, category, des
 
 export async function setProductListed(product, listed) {
   if (!isConfigured()) return { ok: false, message: t("沒有接上 Supabase。") };
-  if (profile?.role !== "super_admin") return { ok: false, message: t("只有管理者可以改商品。") };
+  if (!isStaff()) return { ok: false, message: t("只有管理者可以改商品。") };
   const row = catalogRow(product, { listed: Boolean(listed) });
   try {
     const saved = await upsertCatalog(row, { listedRequired: true });
@@ -660,7 +806,7 @@ function outfitError(error) {
   if (/schema cache|relation .*outfits|Bucket not found|bucket/i.test(raw)) {
     return t("穿搭資料表還沒建立。請先在 Supabase 執行 profiles.sql。");
   }
-  if (/row-level security|permission|not allowed/i.test(raw)) return t("只有管理者可以上架穿搭。");
+  if (/row-level security|permission|not allowed/i.test(raw)) return t("只有內容編輯或管理者可以上架穿搭。");
   return t("穿搭沒有上架。");
 }
 
@@ -678,7 +824,7 @@ export async function listOutfits() {
 
 export async function createOutfit({ name, slug, file }) {
   if (!isConfigured()) return { ok: false, message: t("沒有接上 Supabase。") };
-  if (profile?.role !== "super_admin") return { ok: false, message: t("只有管理者可以上架穿搭。") };
+  if (!isOutfitEditor()) return { ok: false, message: t("只有內容編輯或管理者可以上架穿搭。") };
   const ext = String(file?.name || "photo.jpg").split(".").pop().toLowerCase().replace(/[^a-z0-9]/g, "") || "jpg";
   const path = `outfits/${Date.now()}.${ext}`;
   try {
@@ -705,7 +851,7 @@ export async function createOutfit({ name, slug, file }) {
 
 export async function setOutfitListed(id, listed) {
   if (!isConfigured()) return { ok: false, message: t("沒有接上 Supabase。") };
-  if (profile?.role !== "super_admin") return { ok: false, message: t("只有管理者可以上架穿搭。") };
+  if (!isOutfitEditor()) return { ok: false, message: t("只有內容編輯或管理者可以上架穿搭。") };
   try {
     const supabase = await sdk();
     const result = await supabase.from("outfits").update({ listed: Boolean(listed) }).eq("id", id).select("id, name, slug, image, listed, created_at").maybeSingle();

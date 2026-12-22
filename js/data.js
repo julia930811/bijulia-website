@@ -24,7 +24,7 @@ export const site = {
     { href: "https://www.instagram.com/2sbijulia/p/DakUdoZyfas/", image: "/images/instagram/5.jpg" },
     { href: "https://www.instagram.com/2sbijulia/p/Dbh8qLGynk5/", image: "/images/instagram/6.jpg" },
   ],
-  freeShipping: 2000,
+  freeShipping: 1950,
   shippingFee: 60,
   bank: {
     name: "中國信託富錦分行（2134）",

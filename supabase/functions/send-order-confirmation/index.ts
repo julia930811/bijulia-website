@@ -165,7 +165,9 @@ Deno.serve(async (req) => {
     .select("role")
     .eq("id", userData.user.id)
     .maybeSingle();
-  if (profileError || profile?.role !== "super_admin") return json({ ok: false, code: "forbidden" }, 403);
+  if (profileError || (profile?.role !== "super_admin" && profile?.role !== "administrator")) {
+    return json({ ok: false, code: "forbidden" }, 403);
+  }
 
   let orderId = "";
   try {

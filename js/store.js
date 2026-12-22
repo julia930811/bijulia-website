@@ -71,6 +71,18 @@ export function setQty(slug, qty, max = 5, color = "") {
   emit();
 }
 
+export function replaceCart(items) {
+  const cart = (Array.isArray(items) ? items : [])
+    .filter((item) => item && typeof item.slug === "string" && cleanQty(item.qty) > 0)
+    .map((item) => {
+      const next = { slug: item.slug, qty: cleanQty(item.qty) };
+      if (item.color) next.color = item.color;
+      return next;
+    });
+  state = { cart };
+  emit();
+}
+
 export function clearCart() {
   state.cart = [];
   emit();

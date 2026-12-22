@@ -13,11 +13,15 @@
 --
 -- 註冊當下就新增 public.profiles，不用等信箱驗證，也不用管理者核准。
 -- 一般帳號的角色是 customer。只有 jiayiwu009@gmail.com 是 super_admin。
+-- super_admin 可以把顧客設成 content_editor 或 administrator。
+-- content_editor 負責 Outfit，也可以下單、看自己的訂單。不能改商品、存貨或別人的訂單，也不能看總覽或其他人的資料。
+-- administrator 可以核准訂單、改商品、看總覽，不能改角色。
+-- 已登入的 administrator、super_admin 不能下單。訪客、顧客和內容編輯可以。
 -- 同一個電子郵件只能有一筆帳號、一組密碼。其他信箱不會自動變成管理者。
 -- 訂單仍要店主在 /account/ 核准後才成立。帳號不用核准。
 -- 會員等級只有管理者改得了，買滿三次會自動變成高級。
 -- 一般顧客沒有會員優惠。一般會員是在社群分享商品後，下次免運。
--- 高級是買過三次的客人，作品 9 折，而且免運。滿 NT$2,000 仍人人免運。
+-- 高級是買過三次的客人，作品 9 折，而且免運。滿 NT$1,950 仍人人免運。
 
 create table if not exists public.profiles (
   id uuid primary key references auth.users (id) on delete cascade,
@@ -29,7 +33,7 @@ create table if not exists public.profiles (
   tier text not null default '一般顧客',
   purchase_history jsonb not null default '[]'::jsonb,
   created_at timestamptz not null default now(),
-  constraint profiles_role_check check (role in ('pending', 'customer', 'super_admin'))
+  constraint profiles_role_check check (role in ('pending', 'customer', 'content_editor', 'administrator', 'super_admin'))
 );
 
 alter table public.profiles add column if not exists email text;
@@ -42,6 +46,10 @@ alter table public.profiles add column if not exists tier text not null default 
 alter table public.profiles alter column tier set default '一般顧客';
 alter table public.profiles add column if not exists purchase_history jsonb not null default '[]'::jsonb;
 alter table public.profiles add column if not exists created_at timestamptz not null default now();
+
+alter table public.profiles drop constraint if exists profiles_role_check;
+alter table public.profiles
+  add constraint profiles_role_check check (role in ('pending', 'customer', 'content_editor', 'administrator', 'super_admin'));
 
 create unique index if not exists profiles_email_key on public.profiles (email);
 create index if not exists profiles_role_idx on public.profiles (role);
@@ -105,10 +113,10 @@ begin
   if new.role is not distinct from old.role then
     return new;
   end if;
-  if new.role not in ('pending', 'customer', 'super_admin') then
+  if new.role not in ('pending', 'customer', 'content_editor', 'administrator', 'super_admin') then
     raise exception 'invalid role';
   end if;
-  -- 店主信箱驗證後可以成為管理者。顧客改不了自己的 email，所以不能走這條路。
+  -- 店主信箱驗證後可以成為最高管理者。顧客改不了自己的 email，所以不能走這條路。
   if lower(coalesce(new.email, old.email, '')) = 'jiayiwu009@gmail.com'
      and new.role = 'super_admin' then
     return new;
@@ -117,9 +125,27 @@ begin
   if auth.uid() is null then
     return new;
   end if;
+  if lower(coalesce(new.email, old.email, '')) = 'jiayiwu009@gmail.com'
+     and new.role is distinct from 'super_admin' then
+    raise exception 'owner stays super_admin';
+  end if;
   select p.role into actor from public.profiles as p where p.id = auth.uid();
   if actor is distinct from 'super_admin' then
     raise exception 'only super_admin can change role';
+  end if;
+  if new.role = 'super_admin' then
+    raise exception 'only the owner can be super_admin';
+  end if;
+  if to_regclass('public.activity_log') is not null then
+    insert into public.activity_log (actor_id, actor_role, action, target_table, target_id, detail)
+    values (
+      auth.uid(),
+      actor,
+      'role_updated',
+      'profiles',
+      new.id::text,
+      jsonb_build_object('from', old.role, 'to', new.role)
+    );
   end if;
   return new;
 end;
@@ -168,8 +194,8 @@ begin
     return new;
   end if;
   select p.role into actor from public.profiles as p where p.id = auth.uid();
-  if actor is distinct from 'super_admin' then
-    raise exception 'only super_admin can change tier';
+  if actor is distinct from 'super_admin' and actor is distinct from 'administrator' then
+    raise exception 'only staff can change tier';
   end if;
   return new;
 end;
@@ -186,20 +212,56 @@ revoke all on function public.protect_profile_tier() from public, anon, authenti
 revoke all on function public.is_super_admin() from public, anon;
 grant execute on function public.is_super_admin() to authenticated;
 
+create or replace function public.is_staff()
+returns boolean
+language sql
+stable
+security definer
+set search_path = public
+as $$
+  select exists (
+    select 1
+    from public.profiles
+    where id = auth.uid()
+      and role in ('administrator', 'super_admin')
+  );
+$$;
+
+revoke all on function public.is_staff() from public, anon;
+grant execute on function public.is_staff() to authenticated;
+
+create or replace function public.is_outfit_editor()
+returns boolean
+language sql
+stable
+security definer
+set search_path = public
+as $$
+  select exists (
+    select 1
+    from public.profiles
+    where id = auth.uid()
+      and role in ('content_editor', 'administrator', 'super_admin')
+  );
+$$;
+
+revoke all on function public.is_outfit_editor() from public, anon;
+grant execute on function public.is_outfit_editor() to authenticated;
+
 drop policy if exists profiles_select_own_or_admin on public.profiles;
 create policy profiles_select_own_or_admin
   on public.profiles
   for select
   to authenticated
-  using (id = auth.uid() or public.is_super_admin());
+  using (id = auth.uid() or public.is_staff());
 
 drop policy if exists profiles_update_own_or_admin on public.profiles;
 create policy profiles_update_own_or_admin
   on public.profiles
   for update
   to authenticated
-  using (id = auth.uid() or public.is_super_admin())
-  with check (id = auth.uid() or public.is_super_admin());
+  using (id = auth.uid() or public.is_staff())
+  with check (id = auth.uid() or public.is_staff());
 
 update public.profiles
 set role = 'super_admin'
@@ -242,6 +304,19 @@ grant insert on table public.orders to anon, authenticated;
 grant select, update on table public.orders to authenticated;
 
 alter table public.orders add column if not exists approved_at timestamptz;
+alter table public.orders add column if not exists payment_status text not null default 'unpaid';
+alter table public.orders drop constraint if exists orders_payment_check;
+alter table public.orders
+  add constraint orders_payment_check check (payment_status in ('unpaid', 'confirmed'));
+alter table public.orders add column if not exists client_token text;
+create unique index if not exists orders_client_token_idx
+  on public.orders (client_token)
+  where client_token is not null;
+
+update public.orders
+set payment_status = 'confirmed'
+where status in ('approved', 'recorded')
+  and payment_status is distinct from 'confirmed';
 
 create or replace function public.orders_on_insert()
 returns trigger
@@ -249,11 +324,122 @@ language plpgsql
 security definer
 set search_path = public
 as $$
+declare
+  item jsonb;
+  slug text;
+  qty integer;
+  color text;
+  unit integer;
+  goods integer := 0;
+  discount integer := 0;
+  ship integer := 0;
+  rebuilt jsonb := '[]'::jsonb;
+  product public.catalog%rowtype;
+  buyer_tier text := '一般顧客';
+  buyer_role text;
+  color_left integer;
 begin
   new.customer_id := auth.uid();
   new.status := 'pending';
   new.approved_at := null;
+  new.payment_status := 'unpaid';
+  new.phone := regexp_replace(coalesce(new.phone, ''), '\D', '', 'g');
+  new.gmail := lower(btrim(coalesce(new.gmail, '')));
+  new.name := btrim(coalesce(new.name, ''));
+  new.store := btrim(coalesce(new.store, ''));
+  if new.phone !~ '^09[0-9]{8}$' then
+    raise exception 'invalid phone';
+  end if;
+  if new.gmail !~ '@gmail\.com$' then
+    raise exception 'invalid gmail';
+  end if;
+  if new.name = '' or new.store = '' then
+    raise exception 'invalid recipient';
+  end if;
   if auth.uid() is not null then
+    select p.role, p.tier into buyer_role, buyer_tier
+    from public.profiles as p
+    where p.id = auth.uid();
+    if buyer_role is distinct from 'customer' and buyer_role is distinct from 'pending' and buyer_role is distinct from 'content_editor' then
+      raise exception 'role cannot order';
+    end if;
+    if buyer_tier is null then
+      buyer_tier := '一般顧客';
+    end if;
+  end if;
+  if jsonb_typeof(new.items) is distinct from 'array' or jsonb_array_length(new.items) = 0 then
+    raise exception 'order needs items';
+  end if;
+  for item in select value from jsonb_array_elements(new.items)
+  loop
+    slug := btrim(coalesce(item->>'slug', ''));
+    begin
+      qty := (item->>'qty')::integer;
+    exception when others then
+      raise exception 'invalid item';
+    end;
+    color := nullif(btrim(coalesce(item->>'color', '')), '');
+    if slug = '' or qty is null or qty < 1 or qty > 99 then
+      raise exception 'invalid item';
+    end if;
+    select * into product from public.catalog where catalog.slug = slug for update;
+    if not found or product.listed is distinct from true then
+      raise exception 'unavailable';
+    end if;
+    unit := product.price;
+    if product.color_stock is not null then
+      if color is null or not (product.color_stock ? color) then
+        raise exception 'invalid color';
+      end if;
+      color_left := coalesce((product.color_stock->>color)::integer, 0);
+      if color_left < qty then
+        raise exception 'insufficient stock';
+      end if;
+      product.color_stock := jsonb_set(product.color_stock, array[color], to_jsonb(color_left - qty), false);
+      select coalesce(sum(value::integer), 0)::integer into color_left from jsonb_each_text(product.color_stock);
+      product.stock := color_left;
+      update public.catalog
+        set color_stock = product.color_stock, stock = product.stock
+        where catalog.slug = slug;
+    else
+      if product.stock is null or product.stock < qty then
+        raise exception 'insufficient stock';
+      end if;
+      update public.catalog
+        set stock = catalog.stock - qty
+        where catalog.slug = slug;
+    end if;
+    goods := goods + unit * qty;
+    rebuilt := rebuilt || jsonb_build_array(jsonb_build_object(
+      'slug', slug,
+      'name', case
+        when color is null then product.name
+        when color = 'black' then product.name || ' (Black)'
+        when color = 'mint' then product.name || ' (Mint)'
+        when color = 'blue' then product.name || ' (Blue)'
+        else product.name || ' (' || color || ')'
+      end,
+      'qty', qty,
+      'price', unit * qty,
+      'currency', 'TWD',
+      'category', product.category,
+      'color', coalesce(color, '')
+    ));
+  end loop;
+  if buyer_tier = '高級' and goods > 0 then
+    discount := round(goods * 0.1)::integer;
+  end if;
+  if goods = 0 then
+    ship := 0;
+  elsif buyer_tier in ('高級', '一般會員') or goods >= 1950 then
+    ship := 0;
+  else
+    ship := 60;
+  end if;
+  new.items := rebuilt;
+  new.shipping := ship;
+  new.total := greatest(goods - discount, 0) + ship;
+  if auth.uid() is not null and buyer_tier = '一般會員' then
     perform set_config('bijulia.allow_tier', '1', true);
     update public.profiles
       set tier = '一般顧客'
@@ -272,6 +458,48 @@ create trigger orders_on_insert
 
 revoke all on function public.orders_on_insert() from public, anon, authenticated;
 
+create or replace function public.orders_on_update()
+returns trigger
+language plpgsql
+security definer
+set search_path = public
+as $$
+begin
+  if new.customer_id is distinct from old.customer_id
+     or new.items is distinct from old.items
+     or new.shipping is distinct from old.shipping
+     or new.total is distinct from old.total
+     or new.name is distinct from old.name
+     or new.phone is distinct from old.phone
+     or new.gmail is distinct from old.gmail
+     or new.store is distinct from old.store
+     or new.created_at is distinct from old.created_at
+     or new.client_token is distinct from old.client_token then
+    raise exception 'order details are fixed';
+  end if;
+  if old.status = 'pending' and new.status = 'approved' then
+    if new.approved_at is null then
+      new.approved_at := now();
+    end if;
+    new.payment_status := 'confirmed';
+    return new;
+  end if;
+  if old.status = 'approved' and new.status = 'recorded' then
+    new.approved_at := old.approved_at;
+    new.payment_status := 'confirmed';
+    return new;
+  end if;
+  raise exception 'invalid order transition';
+end;
+$$;
+
+drop trigger if exists orders_on_update on public.orders;
+create trigger orders_on_update
+  before update on public.orders
+  for each row execute function public.orders_on_update();
+
+revoke all on function public.orders_on_update() from public, anon, authenticated;
+
 drop policy if exists orders_insert_pending on public.orders;
 create policy orders_insert_pending
   on public.orders
@@ -284,15 +512,15 @@ create policy orders_select_own_or_admin
   on public.orders
   for select
   to authenticated
-  using (public.is_super_admin() or customer_id = auth.uid());
+  using (public.is_staff() or customer_id = auth.uid());
 
 drop policy if exists orders_admin_approve on public.orders;
 create policy orders_admin_approve
   on public.orders
   for update
   to authenticated
-  using (public.is_super_admin() and status = 'pending')
-  with check (public.is_super_admin() and status = 'approved');
+  using (public.is_staff() and status = 'pending')
+  with check (public.is_staff() and status = 'approved');
 
 -- 已建立的資料庫要把狀態檢查放寬，寄出完成通知後才能改成 recorded。
 alter table public.orders drop constraint if exists orders_status_check;
@@ -310,8 +538,8 @@ create policy orders_admin_record
   on public.orders
   for update
   to authenticated
-  using (public.is_super_admin() and status = 'approved')
-  with check (public.is_super_admin() and status = 'recorded');
+  using (public.is_staff() and status = 'approved')
+  with check (public.is_staff() and status = 'recorded');
 
 -- 管理者改存貨、上傳新商品。訪客可以讀，不能改。
 create table if not exists public.catalog (
@@ -353,15 +581,15 @@ create policy catalog_admin_insert
   on public.catalog
   for insert
   to authenticated
-  with check (public.is_super_admin());
+  with check (public.is_staff());
 
 drop policy if exists catalog_admin_update on public.catalog;
 create policy catalog_admin_update
   on public.catalog
   for update
   to authenticated
-  using (public.is_super_admin())
-  with check (public.is_super_admin());
+  using (public.is_staff())
+  with check (public.is_staff());
 
 insert into storage.buckets (id, name, public)
 values ('catalog', 'catalog', true)
@@ -379,15 +607,33 @@ create policy catalog_photo_insert
   on storage.objects
   for insert
   to authenticated
-  with check (bucket_id = 'catalog' and public.is_super_admin());
+  with check (
+    bucket_id = 'catalog'
+    and (
+      public.is_staff()
+      or (public.is_outfit_editor() and name like 'outfits/%')
+    )
+  );
 
 drop policy if exists catalog_photo_update on storage.objects;
 create policy catalog_photo_update
   on storage.objects
   for update
   to authenticated
-  using (bucket_id = 'catalog' and public.is_super_admin())
-  with check (bucket_id = 'catalog' and public.is_super_admin());
+  using (
+    bucket_id = 'catalog'
+    and (
+      public.is_staff()
+      or (public.is_outfit_editor() and name like 'outfits/%')
+    )
+  )
+  with check (
+    bucket_id = 'catalog'
+    and (
+      public.is_staff()
+      or (public.is_outfit_editor() and name like 'outfits/%')
+    )
+  );
 
 -- 管理者上架穿搭照。訪客只能看已上架的。
 create table if not exists public.outfits (
@@ -417,19 +663,155 @@ create policy outfits_admin_read
   on public.outfits
   for select
   to authenticated
-  using (public.is_super_admin());
+  using (public.is_outfit_editor());
 
 drop policy if exists outfits_admin_insert on public.outfits;
 create policy outfits_admin_insert
   on public.outfits
   for insert
   to authenticated
-  with check (public.is_super_admin());
+  with check (public.is_outfit_editor());
 
 drop policy if exists outfits_admin_update on public.outfits;
 create policy outfits_admin_update
   on public.outfits
   for update
   to authenticated
-  using (public.is_super_admin())
-  with check (public.is_super_admin());
+  using (public.is_outfit_editor())
+  with check (public.is_outfit_editor());
+
+-- 操作紀錄只由 trigger 寫入。管理者可以讀，顧客不能寫。
+create table if not exists public.activity_log (
+  id uuid primary key default gen_random_uuid(),
+  created_at timestamptz not null default now(),
+  actor_id uuid,
+  actor_role text not null default '',
+  action text not null,
+  target_table text not null,
+  target_id text not null,
+  detail jsonb not null default '{}'::jsonb
+);
+
+alter table public.activity_log enable row level security;
+revoke all on table public.activity_log from public, anon, authenticated;
+grant select on table public.activity_log to authenticated;
+
+drop policy if exists activity_staff_read on public.activity_log;
+create policy activity_staff_read
+  on public.activity_log
+  for select
+  to authenticated
+  using (public.is_staff());
+
+create index if not exists activity_log_created_idx
+  on public.activity_log (created_at desc);
+
+create or replace function public.log_activity(action text, target_table text, target_id text, detail jsonb)
+returns void
+language plpgsql
+security definer
+set search_path = public
+as $$
+declare
+  actor text := '';
+begin
+  select p.role into actor from public.profiles as p where p.id = auth.uid();
+  insert into public.activity_log (actor_id, actor_role, action, target_table, target_id, detail)
+  values (auth.uid(), coalesce(actor, ''), action, target_table, target_id, coalesce(detail, '{}'::jsonb));
+end;
+$$;
+
+revoke all on function public.log_activity(text, text, text, jsonb) from public, anon, authenticated;
+
+create or replace function public.orders_after_write()
+returns trigger
+language plpgsql
+security definer
+set search_path = public
+as $$
+begin
+  if tg_op = 'INSERT' then
+    perform public.log_activity('order_created', 'orders', new.id::text, jsonb_build_object('total', new.total, 'shipping', new.shipping, 'status', new.status));
+    return new;
+  end if;
+  if old.status = 'pending' and new.status = 'approved' then
+    perform public.log_activity('payment_confirmed', 'orders', new.id::text, jsonb_build_object('payment_status', new.payment_status));
+    perform public.log_activity('order_approved', 'orders', new.id::text, jsonb_build_object('status', new.status));
+    return new;
+  end if;
+  if old.status = 'approved' and new.status = 'recorded' then
+    perform public.log_activity('order_completed', 'orders', new.id::text, jsonb_build_object('status', new.status));
+  end if;
+  return new;
+end;
+$$;
+
+drop trigger if exists orders_after_write on public.orders;
+create trigger orders_after_write
+  after insert or update on public.orders
+  for each row execute function public.orders_after_write();
+
+revoke all on function public.orders_after_write() from public, anon, authenticated;
+
+create or replace function public.catalog_after_write()
+returns trigger
+language plpgsql
+security definer
+set search_path = public
+as $$
+declare
+  kind text;
+begin
+  if tg_op = 'INSERT' then
+    kind := 'product_created';
+  elsif new.listed is distinct from old.listed and new.listed = false then
+    kind := 'product_removed';
+  elsif new.stock is distinct from old.stock or new.color_stock is distinct from old.color_stock then
+    kind := 'inventory_updated';
+  else
+    kind := 'product_updated';
+  end if;
+  perform public.log_activity(kind, 'catalog', new.slug, jsonb_build_object('name', new.name, 'stock', new.stock, 'listed', new.listed, 'price', new.price));
+  return new;
+end;
+$$;
+
+drop trigger if exists catalog_after_write on public.catalog;
+create trigger catalog_after_write
+  after insert or update on public.catalog
+  for each row execute function public.catalog_after_write();
+
+revoke all on function public.catalog_after_write() from public, anon, authenticated;
+
+-- 登入後的購物車。沒有登入的袋子仍留在瀏覽器。
+create table if not exists public.carts (
+  customer_id uuid primary key references auth.users (id) on delete cascade,
+  items jsonb not null default '[]'::jsonb,
+  updated_at timestamptz not null default now()
+);
+
+alter table public.carts enable row level security;
+revoke all on table public.carts from public, anon, authenticated;
+grant select, insert, update on table public.carts to authenticated;
+
+drop policy if exists carts_own on public.carts;
+create policy carts_own
+  on public.carts
+  for all
+  to authenticated
+  using (customer_id = auth.uid())
+  with check (customer_id = auth.uid());
+
+-- 既有商品補進 catalog。已有的列不改價格，也不改存貨。
+insert into public.catalog (slug, name, price, currency, category, stock, image, description, listed)
+values
+  ('lace-butterfly-choker', 'Lace Butterfly Choker', 650, 'TWD', 'necklace', 0, '/images/products/lace-butterfly-choker.jpg', '淺藍色蕾絲頸圈，中間是一只鏤空蝴蝶，下面綴著三顆綠色珠子。', true),
+  ('button-lace-choker', 'Button Lace Choker', 530, 'TWD', 'necklace', 0, '/images/products/button-lace-choker.jpg', '淺藍色蕾絲，小圓環上吊著鈕扣與貝殼圓片。', true),
+  ('ivory-lace-cross', 'Ivory Lace Cross', 780, 'TWD', 'necklace', 0, '/images/products/ivory-lace-cross.jpg', '象牙色蕾絲頸圈，綴著珍珠垂飾與一只小小的鏤空十字架。', true),
+  ('lace-fan-choker', 'Lace Fan Choker', 1100, 'TWD', 'necklace', 0, '/images/products/lace-fan-choker.jpg', '象牙色蕾絲頸圈，中間是一只扇形吊飾，旁邊垂著珍珠。', true),
+  ('lock-and-key-chain', 'Lock and Key Chain', 600, 'TWD', 'necklace', 0, '/images/products/lock-and-key-chain.jpg', '鏤空鏈條，鎖與鑰匙一起戴在身上。', true),
+  ('comb-and-chair-chain', 'Comb and Chair Chain', 600, 'TWD', 'necklace', 0, '/images/products/comb-and-chair-chain-cover-2.jpg', '銀色鏈條，梳子與椅子一起戴在身上。', true),
+  ('button-chain-choker', 'Button Chain Choker', 900, 'TWD', 'necklace', 0, '/images/products/shell-disc-choker.jpg', '貝殼鈕扣與黑色鈕扣以銀色圓環相連，貼著脖子戴。', true),
+  ('button-drop-necklace', 'Button Drop Necklace', 920, 'TWD', 'necklace', 0, '/images/products/button-drop-necklace.jpg', '長鏈上散著細小的珠子，末端是鈕扣與貝殼組成的垂飾。', true),
+  ('shell-sticker', 'Shell Sticker', 50, 'TWD', 'sticker', 0, '/images/stickers/shell-sticker-clear.png', 'BiJulia 的貝殼，印成貼紙。可選黑色、薄荷綠或藍色。三張 NT$50。', true)
+on conflict (slug) do nothing;
