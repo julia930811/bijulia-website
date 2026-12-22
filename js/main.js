@@ -7,8 +7,8 @@ import {
   productsIn,
 } from "./data.js?v=26";
 import * as store from "./store.js?v=2";
-import * as auth from "./auth.js?v=21";
-import { t, tx, setLang, lang, productCopy, collectionCopy, shippingStory, bagLabel, pieceCount, shippingRemain } from "./lang.js?v=11";
+import * as auth from "./auth.js?v=23";
+import { t, tx, setLang, lang, productCopy, collectionCopy, shippingStory, bagLabel, pieceCount, shippingRemain } from "./lang.js?v=13";
 import { currencies, convertTwd, currencyCode, fxState, onFx, setCurrency, startFx } from "./fx.js?v=2";
 import { analyze, presetRange, taipeiDay } from "./overview.js?v=2";
 
@@ -23,7 +23,7 @@ const sevenPick = { query: "", value: "", address: "" };
 let sevenHits = [];
 let sevenActive = 0;
 let sevenOpen = false;
-const loginUi = { open: false, opener: null, returnMenu: false, dismissedOnAccount: false };
+const loginUi = { open: false, opener: null, returnMenu: false, dismissedOnAccount: false, mode: "login" };
 let authReady = false;
 
 function esc(value) {
@@ -279,8 +279,9 @@ function shell() {
         </div>
         <form id="login-form" class="account-form">
           <label class="field"><span>${t("電子郵件")}</span><input name="email" type="email" required autocomplete="email"></label>
-          <label class="field"><span>${t("密碼")}</span><input name="password" type="password" required autocomplete="current-password"></label>
+          ${passwordField("password", t("密碼"), "current-password")}
           <button class="btn btn-fill" type="submit">Login</button>
+          <p class="fine auth-switch"><a href="/account/?view=forgot" data-open-forgot>${t("忘記密碼")}</a></p>
           <a class="btn" href="/account/?view=register" data-open-register>${t("註冊")}</a>
           <p class="form-note fine" id="login-note" role="status"></p>
         </form>
@@ -288,11 +289,31 @@ function shell() {
           <label class="field"><span>${t("姓名")}</span><input name="name" required autocomplete="name"></label>
           <label class="field"><span>${t("電話")}</span><input name="phone" type="tel" required inputmode="numeric" autocomplete="tel" placeholder="0912345678"></label>
           <label class="field"><span>${t("電子郵件")}</span><input name="email" type="email" required autocomplete="email"></label>
-          <label class="field"><span>${t("密碼")}</span><input name="password" type="password" required autocomplete="new-password" minlength="6"></label>
-          <label class="field"><span>${t("再輸入一次密碼")}</span><input name="confirm" type="password" required autocomplete="new-password" minlength="6"></label>
+          ${passwordField("password", t("密碼"), "new-password", true)}
+          <p class="fine password-rule">${t("密碼至少要六個字。")}</p>
+          <p class="fine password-hint" id="password-hint" role="status"></p>
+          ${passwordField("confirm", t("再輸入一次密碼"), "new-password", true)}
+          <p class="fine password-hint" id="confirm-hint" role="status"></p>
           <button class="btn btn-fill" type="submit">${t("註冊")}</button>
           <a class="btn" href="/account/" data-show-login>Login</a>
           <p class="form-note fine" id="register-note" role="status"></p>
+        </form>
+        <form id="forgot-form" class="account-form" hidden>
+          <p class="fine">${t("輸入註冊時的電子郵件。如果這個信箱有帳號，會寄重設密碼的信。")}</p>
+          <label class="field"><span>${t("電子郵件")}</span><input name="email" type="email" required autocomplete="email"></label>
+          <button class="btn btn-fill" type="submit">${t("寄重設信")}</button>
+          <a class="btn" href="/account/" data-show-login>Login</a>
+          <p class="form-note fine" id="forgot-note" role="status"></p>
+        </form>
+        <form id="reset-form" class="account-form" hidden>
+          <p class="fine">${t("請設定新密碼。")}</p>
+          ${passwordField("password", t("密碼"), "new-password", true)}
+          <p class="fine password-rule">${t("密碼至少要六個字。")}</p>
+          <p class="fine password-hint" id="reset-password-hint" role="status"></p>
+          ${passwordField("confirm", t("再輸入一次密碼"), "new-password", true)}
+          <p class="fine password-hint" id="reset-confirm-hint" role="status"></p>
+          <button class="btn btn-fill" type="submit">${t("儲存新密碼")}</button>
+          <p class="form-note fine" id="reset-note" role="status"></p>
         </form>
       </div>
     </div>
@@ -374,8 +395,7 @@ function isShareMember() {
 
 function memberTier() {
   const profile = auth.getProfile();
-  const member = profile?.role === "customer" || profile?.role === "pending" || profile?.role === "content_editor";
-  if (!member) return "";
+  if (!profile) return "";
   if (profile.tier === "高級" || profile.tier === "一般會員") return profile.tier;
   return "一般顧客";
 }
@@ -966,17 +986,6 @@ function chooseStore(index) {
 
 function renderCheckout() {
   if (params().get("sent") === "1") return renderOrderSent();
-  if (!canPlaceOrder()) {
-    return `
-      <div class="page">
-        <div class="empty">
-          <h1 class="page-title">${t("這個帳號不能下單。")}</h1>
-          <p class="fine">${t("管理者和最高管理者不能下單。請用顧客或內容編輯帳號，或先登出。")}</p>
-          <a class="btn" href="/shop/">Back to the shop</a>
-        </div>
-      </div>
-    `;
-  }
   const items = store.getCart();
   if (!items.length) {
     return `
@@ -1157,8 +1166,45 @@ function configBanner() {
 
 function accountView() {
   const value = params().get("view");
-  if (value === "register" || value === "admin") return value;
+  if (value === "register" || value === "admin" || value === "forgot" || value === "reset") return value;
   return "login";
+}
+
+function passwordField(name, label, autocomplete, fresh = false) {
+  return `<label class="field password-field"><span>${label}</span><span class="password-wrap"><input name="${name}" type="password" required autocomplete="${autocomplete}"${fresh ? ' minlength="6"' : ""}><button class="password-toggle" type="button" data-toggle-password aria-pressed="false">${t("顯示")}</button></span></label>`;
+}
+
+function authFormSelector(mode = loginUi.mode) {
+  if (mode === "register") return "#register-form";
+  if (mode === "forgot") return "#forgot-form";
+  if (mode === "reset") return "#reset-form";
+  return "#login-form";
+}
+
+function passwordReady(value) {
+  return String(value || "").length >= 6;
+}
+
+function paintPasswordHints(form) {
+  if (!form) return;
+  const password = form.querySelector('input[name="password"]');
+  const confirm = form.querySelector('input[name="confirm"]');
+  const passwordHint = form.querySelector("#password-hint, #reset-password-hint");
+  const confirmHint = form.querySelector("#confirm-hint, #reset-confirm-hint");
+  if (passwordHint && password) {
+    passwordHint.textContent = !password.value
+      ? ""
+      : passwordReady(password.value)
+        ? t("密碼符合規則。")
+        : t("密碼至少要六個字。");
+  }
+  if (confirmHint && confirm) {
+    confirmHint.textContent = !confirm.value
+      ? ""
+      : password && confirm.value === password.value
+        ? ""
+        : t("兩次密碼不一樣。");
+  }
 }
 
 function accountSwitch(view) {
@@ -1232,11 +1278,6 @@ function isContentEditor(profile = auth.getProfile()) {
   return profile?.role === "content_editor";
 }
 
-function canPlaceOrder(profile = auth.getProfile()) {
-  if (!profile) return true;
-  return profile.role === "customer" || profile.role === "pending" || profile.role === "content_editor";
-}
-
 function roleLabel(role) {
   if (role === "super_admin") return tx("最高管理者", "Super Admin");
   if (role === "administrator") return tx("管理者", "Administrator");
@@ -1301,6 +1342,7 @@ function renderAdmin(profile) {
     <p class="fine">${t("登入身分：")}${esc(profile.email || "")}${profile.role === "super_admin" ? t("，最高管理者。") : t("，管理者。")}</p>
     <p class="form-note fine" id="admin-note" role="status"></p>
     <div id="admin-lists"><p class="fine">${t("讀取中。")}</p></div>
+    <section class="account-section"><h2>${t("我的訂單")}</h2><div id="my-orders"><p class="fine">${t("讀取中。")}</p></div></section>
     ${logoutButton()}
   </div>`;
 }
@@ -1621,6 +1663,10 @@ function renderSignedInWithoutProfile() {
 function renderAccount() {
   const profile = auth.getProfile();
   const session = auth.getSession();
+  if (auth.isRecovering() || accountView() === "reset") {
+    document.title = t("重設密碼 — BiJulia");
+    return renderLogin();
+  }
   if (isStaffProfile(profile)) {
     if (params().get("view") === "overview") {
       document.title = t("營運數據 — BiJulia");
@@ -1657,6 +1703,10 @@ function renderAccount() {
   if (view === "register") {
     document.title = t("註冊 — BiJulia");
     return renderRegister();
+  }
+  if (view === "forgot") {
+    document.title = t("忘記密碼 — BiJulia");
+    return renderLogin();
   }
   document.title = "Login — BiJulia";
   return renderLogin();
@@ -2211,7 +2261,7 @@ function renderMain() {
     loadAdminLists();
     loadOverview();
   }
-  if (page === "account" && (auth.getProfile()?.role === "customer" || isContentEditor())) loadMyOrders();
+  if (page === "account" && auth.getProfile()) loadMyOrders();
   if (page === "account" && isContentEditor()) loadOutfitDesk();
   syncAccountLogin();
   if (page === "checkout") {
@@ -2355,16 +2405,34 @@ function loginFocusables() {
 function setAuthMode(mode) {
   const root = document.getElementById("login-dialog");
   if (!root) return;
-  const registerMode = mode === "register";
+  const next = mode === "register" || mode === "forgot" || mode === "reset" ? mode : "login";
   const loginForm = root.querySelector("#login-form");
   const registerForm = root.querySelector("#register-form");
+  const forgotForm = root.querySelector("#forgot-form");
+  const resetForm = root.querySelector("#reset-form");
   const title = root.querySelector("#login-dialog-title");
   const close = root.querySelector("button[data-close-login]");
-  if (loginForm) loginForm.hidden = registerMode;
-  if (registerForm) registerForm.hidden = !registerMode;
-  if (title) title.textContent = registerMode ? t("註冊") : "Login";
-  if (close) close.setAttribute("aria-label", registerMode ? t("關閉註冊") : t("關閉登入"));
-  loginUi.mode = registerMode ? "register" : "login";
+  if (loginForm) loginForm.hidden = next !== "login";
+  if (registerForm) registerForm.hidden = next !== "register";
+  if (forgotForm) forgotForm.hidden = next !== "forgot";
+  if (resetForm) resetForm.hidden = next !== "reset";
+  if (title) {
+    title.textContent = next === "register"
+      ? t("註冊")
+      : next === "forgot"
+        ? t("忘記密碼")
+        : next === "reset"
+          ? t("重設密碼")
+          : "Login";
+  }
+  if (close) {
+    close.setAttribute("aria-label", next === "register" ? t("關閉註冊") : next === "forgot" || next === "reset" ? t("關閉重設密碼") : t("關閉登入"));
+  }
+  loginUi.mode = next;
+  if (next === "reset" && resetForm && !auth.getSession()) {
+    const note = resetForm.querySelector("#reset-note");
+    if (note) note.textContent = t("重設連結已失效。請再寄一次。");
+  }
 }
 
 function openLoginDialog(opener, mode) {
@@ -2378,8 +2446,8 @@ function openLoginDialog(opener, mode) {
   loginUi.open = true;
   loginUi.opener = trigger || null;
   root.hidden = false;
-  setAuthMode(mode === "register" ? "register" : "login");
-  const form = root.querySelector(loginUi.mode === "register" ? "#register-form" : "#login-form");
+  setAuthMode(mode);
+  const form = root.querySelector(authFormSelector());
   const button = form && form.querySelector("button[type=submit]");
   if (button) button.disabled = false;
   applyOverlay();
@@ -2398,7 +2466,7 @@ function closeLoginDialog(options = {}) {
   loginUi.returnMenu = false;
   const root = document.getElementById("login-dialog");
   if (root) root.hidden = true;
-  if (page === "account" && (accountView() === "login" || accountView() === "register") && !auth.getProfile() && !auth.getSession()) {
+  if (page === "account" && ["login", "register", "forgot", "reset"].includes(accountView()) && !auth.getProfile() && !auth.getSession()) {
     loginUi.dismissedOnAccount = accountView();
   }
   applyOverlay();
@@ -2417,11 +2485,15 @@ function closeLoginDialog(options = {}) {
 function syncAccountLogin() {
   if (!authReady || loginUi.open) return;
   if (page !== "account") return;
+  if (auth.isRecovering() || accountView() === "reset") {
+    openLoginDialog(document.querySelector("[data-header-login]"), "reset");
+    return;
+  }
   const view = accountView();
-  if (view !== "login" && view !== "register") return;
+  if (view !== "login" && view !== "register" && view !== "forgot") return;
   if (loginUi.dismissedOnAccount === view) return;
   if (auth.getProfile() || auth.getSession()) return;
-  openLoginDialog(document.querySelector("[data-header-login]"), view === "register" ? "register" : "login");
+  openLoginDialog(document.querySelector("[data-header-login]"), view);
 }
 
 function trapLoginTab(event) {
@@ -2683,10 +2755,27 @@ function onClick(event) {
     refreshChrome();
     return;
   }
+  const togglePassword = event.target.closest("[data-toggle-password]");
+  if (togglePassword) {
+    event.preventDefault();
+    const input = togglePassword.parentElement && togglePassword.parentElement.querySelector("input");
+    if (!input) return;
+    const show = input.type === "password";
+    input.type = show ? "text" : "password";
+    togglePassword.setAttribute("aria-pressed", String(show));
+    togglePassword.textContent = show ? t("隱藏") : t("顯示");
+    return;
+  }
   const showRegister = event.target.closest("[data-open-register]");
   if (showRegister && !auth.getProfile() && !auth.getSession()) {
     event.preventDefault();
     openLoginDialog(loginUi.open ? loginUi.opener : showRegister, "register");
+    return;
+  }
+  const showForgot = event.target.closest("[data-open-forgot]");
+  if (showForgot && !auth.getProfile() && !auth.getSession()) {
+    event.preventDefault();
+    openLoginDialog(loginUi.open ? loginUi.opener : showForgot, "forgot");
     return;
   }
   const showLogin = event.target.closest("[data-show-login]");
@@ -3043,11 +3132,6 @@ async function onSubmit(event) {
   }
   if (event.target.id === "request-form") {
     event.preventDefault();
-    if (!canPlaceOrder()) {
-      const note = event.target.querySelector(".form-note");
-      if (note) note.textContent = t("這個帳號不能下單。");
-      return;
-    }
     const data = Object.fromEntries(new FormData(event.target).entries());
     const note = event.target.querySelector(".form-note");
     const phone = String(data.phone || "").replace(/\D/g, "");
@@ -3127,7 +3211,8 @@ async function onSubmit(event) {
       note.textContent = t("請留下有效的電子郵件。");
       return;
     }
-    if (String(data.password || "").length < 6) {
+    paintPasswordHints(event.target);
+    if (!passwordReady(data.password)) {
       note.textContent = t("密碼至少要六個字。");
       return;
     }
@@ -3159,6 +3244,50 @@ async function onSubmit(event) {
       return;
     }
     note.textContent = t("已註冊並登入。不用驗證信箱，也不用等管理者核准。");
+    return;
+  }
+  if (event.target.id === "forgot-form") {
+    event.preventDefault();
+    const data = Object.fromEntries(new FormData(event.target).entries());
+    const note = document.getElementById("forgot-note");
+    const email = String(data.email || "").trim();
+    if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) {
+      note.textContent = t("請留下有效的電子郵件。");
+      return;
+    }
+    const button = event.target.querySelector("button[type=submit]");
+    if (button) button.disabled = true;
+    note.textContent = t("送出中。");
+    const result = await auth.requestPasswordReset(email);
+    if (button) button.disabled = false;
+    note.textContent = result.ok
+      ? t("如果這個信箱有帳號，重設密碼的信已經寄出。")
+      : (result.message || t("重設信沒有寄出。"));
+    return;
+  }
+  if (event.target.id === "reset-form") {
+    event.preventDefault();
+    const data = Object.fromEntries(new FormData(event.target).entries());
+    const note = document.getElementById("reset-note");
+    paintPasswordHints(event.target);
+    if (!passwordReady(data.password)) {
+      note.textContent = t("密碼至少要六個字。");
+      return;
+    }
+    if (data.password !== data.confirm) {
+      note.textContent = t("兩次密碼不一樣。");
+      return;
+    }
+    const button = event.target.querySelector("button[type=submit]");
+    if (button) button.disabled = true;
+    note.textContent = t("送出中。");
+    const result = await auth.updatePassword(String(data.password));
+    if (!result.ok) {
+      note.textContent = result.message || t("密碼沒有改成。");
+      if (button) button.disabled = false;
+      return;
+    }
+    note.textContent = t("密碼已改好。");
   }
 }
 
@@ -3191,6 +3320,9 @@ function onInput(event) {
     return;
   }
   if (event.target.id === "q") renderSearch(event.target.value);
+  if (event.target.closest("#register-form, #reset-form") && (event.target.name === "password" || event.target.name === "confirm")) {
+    paintPasswordHints(event.target.form);
+  }
   if (event.target.matches("[data-qty-input]")) {
     const max = Number(event.target.parentElement.dataset.max || 5);
     let value = Math.round(Number(event.target.value));
@@ -3389,7 +3521,7 @@ function boot() {
     if (!loginUi.open) return;
     const panel = document.querySelector("#login-dialog .login-panel");
     if (panel && !panel.contains(event.target)) {
-      const form = panel.querySelector(loginUi.mode === "register" ? "#register-form" : "#login-form");
+      const form = panel.querySelector(authFormSelector());
       const field = form && form.querySelector("input");
       (field || panel).focus();
     }
@@ -3436,7 +3568,10 @@ function boot() {
   });
   auth.onChange(() => {
     authReady = true;
-    if ((auth.getProfile() || auth.getSession()) && loginUi.open) closeLoginDialog({ restore: false });
+    if (auth.isRecovering()) {
+      if (page !== "account") history.replaceState({}, "", "/account/?view=reset");
+      openLoginDialog(document.querySelector("[data-header-login]"), "reset");
+    } else if ((auth.getProfile() || auth.getSession()) && loginUi.open) closeLoginDialog({ restore: false });
     if (!auth.getProfile()) cartSync.id = "";
     else pullCart();
     if (page === "account" || page === "cart" || page === "checkout") renderMain();

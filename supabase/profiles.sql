@@ -9,14 +9,15 @@
 -- Authentication → Providers → Email：關掉 Confirm email。一個電子郵件只能註冊一次。
 -- Authentication → URL Configuration：加入
 --   http://127.0.0.1:4173/account/
---   以及正式網址的 /account/
+--   http://127.0.0.1:4173/account/?view=reset
+--   以及正式網址的 /account/ 與 /account/?view=reset
 --
 -- 註冊當下就新增 public.profiles，不用等信箱驗證，也不用管理者核准。
 -- 一般帳號的角色是 customer。只有 jiayiwu009@gmail.com 是 super_admin。
 -- super_admin 可以把顧客設成 content_editor 或 administrator。
 -- content_editor 負責 Outfit，也可以下單、看自己的訂單。不能改商品、存貨或別人的訂單，也不能看總覽或其他人的資料。
 -- administrator 可以核准訂單、改商品、看總覽，不能改角色。
--- 已登入的 administrator、super_admin 不能下單。訪客、顧客和內容編輯可以。
+-- 訪客和每一種登入角色都可以下單。
 -- 同一個電子郵件只能有一筆帳號、一組密碼。其他信箱不會自動變成管理者。
 -- 訂單仍要店主在 /account/ 核准後才成立。帳號不用核准。
 -- 會員等級只有管理者改得了，買滿三次會自動變成高級。
@@ -336,7 +337,6 @@ declare
   rebuilt jsonb := '[]'::jsonb;
   product public.catalog%rowtype;
   buyer_tier text := '一般顧客';
-  buyer_role text;
   color_left integer;
 begin
   new.customer_id := auth.uid();
@@ -357,12 +357,9 @@ begin
     raise exception 'invalid recipient';
   end if;
   if auth.uid() is not null then
-    select p.role, p.tier into buyer_role, buyer_tier
+    select p.tier into buyer_tier
     from public.profiles as p
     where p.id = auth.uid();
-    if buyer_role is distinct from 'customer' and buyer_role is distinct from 'pending' and buyer_role is distinct from 'content_editor' then
-      raise exception 'role cannot order';
-    end if;
     if buyer_tier is null then
       buyer_tier := '一般顧客';
     end if;

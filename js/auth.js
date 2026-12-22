@@ -1,5 +1,5 @@
 import { SUPABASE_ANON_KEY, SUPABASE_URL } from "./supabase.env.js?v=2";
-import { t } from "./lang.js?v=11";
+import { t } from "./lang.js?v=13";
 
 const FULL_COLUMNS = "id, email, role, created_at, name, phone, address, tier, purchase_history";
 const CORE_COLUMNS = "id, email, role, created_at";
@@ -7,6 +7,8 @@ const CORE_COLUMNS = "id, email, role, created_at";
 let clientPromise = null;
 let session = null;
 let profile = null;
+let recovering = false;
+let watching = false;
 const listeners = new Set();
 
 function clean(value) {
@@ -26,8 +28,7 @@ function isOutfitEditor() {
 }
 
 function canPlaceOrder() {
-  if (!profile) return true;
-  return profile.role === "customer" || profile.role === "pending" || profile.role === "content_editor";
+  return true;
 }
 
 export function isConfigured() {
@@ -43,6 +44,34 @@ export function isConfigured() {
 
 export function getSession() {
   return session;
+}
+
+export function isRecovering() {
+  return recovering;
+}
+
+function recoveryFromUrl() {
+  try {
+    const hash = new URLSearchParams(String(location.hash || "").replace(/^#/, ""));
+    const query = new URLSearchParams(location.search);
+    return hash.get("type") === "recovery" || query.get("type") === "recovery";
+  } catch {
+    return false;
+  }
+}
+
+function watchAuth(supabase) {
+  if (watching || !supabase) return;
+  watching = true;
+  if (recoveryFromUrl()) recovering = true;
+  supabase.auth.onAuthStateChange(async (event, nextSession) => {
+    if (event === "PASSWORD_RECOVERY" || recoveryFromUrl()) recovering = true;
+    if (event === "SIGNED_OUT") recovering = false;
+    session = nextSession || null;
+    if (!session) profile = null;
+    else await loadProfile();
+    emit();
+  });
 }
 
 export function getProfile() {
@@ -129,7 +158,9 @@ async function sdk() {
         throw error;
       });
   }
-  return clientPromise;
+  const client = await clientPromise;
+  watchAuth(client);
+  return client;
 }
 
 async function selectOwn(supabase, columns) {
@@ -159,6 +190,7 @@ export async function init() {
     const { data, error } = await supabase.auth.getSession();
     if (error) throw error;
     session = data.session || null;
+    if (recoveryFromUrl()) recovering = true;
     if (session) await loadProfile();
   } catch {
     session = null;
@@ -217,6 +249,35 @@ export async function loginAccount(email, password) {
   }
 }
 
+export async function requestPasswordReset(email) {
+  if (!isConfigured()) return { ok: false, code: "unconfigured", message: t("沒有接上 Supabase，重設信沒有寄出。") };
+  try {
+    const supabase = await sdk();
+    const { error } = await supabase.auth.resetPasswordForEmail(clean(email), {
+      redirectTo: `${location.origin}/account/?view=reset`,
+    });
+    if (error) return { ok: false, code: "auth", message: chineseAuthError(error) };
+    return { ok: true };
+  } catch {
+    return { ok: false, code: "auth", message: t("連不上 Supabase，重設信沒有寄出。") };
+  }
+}
+
+export async function updatePassword(password) {
+  if (!isConfigured()) return { ok: false, code: "unconfigured", message: t("沒有接上 Supabase，密碼沒有改成。") };
+  if (!session) return { ok: false, message: t("重設連結已失效。請再寄一次。") };
+  try {
+    const supabase = await sdk();
+    const { error } = await supabase.auth.updateUser({ password });
+    if (error) return { ok: false, code: "auth", message: chineseAuthError(error) };
+    recovering = false;
+    emit();
+    return { ok: true };
+  } catch {
+    return { ok: false, code: "auth", message: t("連不上 Supabase，密碼沒有改成。") };
+  }
+}
+
 export async function logoutAccount() {
   try {
     if (isConfigured()) {
@@ -228,6 +289,7 @@ export async function logoutAccount() {
   }
   session = null;
   profile = null;
+  recovering = false;
   emit();
 }
 
@@ -327,9 +389,11 @@ export async function listMyOrders() {
   if (!isConfigured() || !session) return { ok: false, rows: [] };
   try {
     const supabase = await sdk();
-    let result = await supabase.from("orders").select("id, created_at, items, shipping, total, status, payment_status").order("created_at", { ascending: false });
+    const own = profile?.id || session.user?.id;
+    if (!own) return { ok: false, rows: [] };
+    let result = await supabase.from("orders").select("id, created_at, items, shipping, total, status, payment_status").eq("customer_id", own).order("created_at", { ascending: false });
     if (result.error && /payment_status|schema cache|column/i.test(`${result.error.message || ""} ${result.error.details || ""}`)) {
-      result = await supabase.from("orders").select("id, created_at, items, shipping, total, status").order("created_at", { ascending: false });
+      result = await supabase.from("orders").select("id, created_at, items, shipping, total, status").eq("customer_id", own).order("created_at", { ascending: false });
     }
     if (result.error) return { ok: false, rows: [] };
     return { ok: true, rows: result.data || [] };
