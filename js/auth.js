@@ -1,5 +1,5 @@
 import { SUPABASE_ANON_KEY, SUPABASE_URL } from "./supabase.env.js?v=2";
-import { t } from "./lang.js?v=14";
+import { t } from "./lang.js?v=15";
 
 const FULL_COLUMNS = "id, email, role, created_at, name, phone, address, tier, purchase_history";
 const CORE_COLUMNS = "id, email, role, created_at";
@@ -415,7 +415,7 @@ export async function listActivity() {
   if (!isStaff()) return { ok: false, rows: [] };
   try {
     const supabase = await sdk();
-    const result = await supabase.from("activity_log").select("id, created_at, actor_role, action, target_table, target_id").order("created_at", { ascending: false }).limit(40);
+    const result = await supabase.from("activity_log").select("id, created_at, actor_role, action, target_table, target_id, detail").order("created_at", { ascending: false }).limit(40);
     if (result.error) return { ok: false, rows: [] };
     return { ok: true, rows: result.data || [] };
   } catch {
@@ -480,26 +480,6 @@ export async function approveOrder(id) {
     if (error) return { ok: false, code: "auth", message: chineseAuthError(error) };
     if (!data || data.status !== "approved") {
       return { ok: false, code: "missing", message: t("沒有核准。這筆訂單可能已經不是待核准。") };
-    }
-    if (data.customer_id) {
-      const existing = await supabase.from("profiles").select("purchase_history, tier").eq("id", data.customer_id).maybeSingle();
-      if (!existing.error) {
-        const next = asHistory(existing.data?.purchase_history).concat({
-          at: data.created_at,
-          name: data.name,
-          phone: data.phone,
-          gmail: data.gmail,
-          store: data.store,
-          items: data.items,
-          shipping: data.shipping,
-          total: data.total,
-        });
-        const currentTier = existing.data?.tier === "高級" || existing.data?.tier === "一般會員"
-          ? existing.data.tier
-          : "一般顧客";
-        const tier = next.length >= 3 ? "高級" : (currentTier === "一般會員" ? "一般顧客" : currentTier);
-        await supabase.from("profiles").update({ purchase_history: next, tier }).eq("id", data.customer_id);
-      }
     }
     return { ok: true, order: data };
   } catch {
@@ -956,6 +936,90 @@ export async function createOutfit({ name, slug, file }) {
     return { ok: true, row: inserted.data || row };
   } catch {
     return { ok: false, message: t("穿搭沒有上架。") };
+  }
+}
+
+function applicationError(error) {
+  const raw = `${error?.message || ""} ${error?.details || ""} ${error?.hint || ""}`;
+  if (/schema cache|relation .*admin_applications|function .*admin_application/i.test(raw)) {
+    return t("申請資料表還沒建立。請先在 Supabase 執行 profiles.sql。");
+  }
+  if (/only customers can apply/i.test(raw)) return t("只有顧客可以申請成為管理者。");
+  if (/application already pending/i.test(raw)) return t("已經有一筆待審核的申請。");
+  if (/only super_admin can review/i.test(raw)) return t("只有最高管理者可以審核申請。");
+  if (/application is not pending/i.test(raw)) return t("這筆申請已經不是待審核。");
+  if (/applicant is no longer a customer/i.test(raw)) return t("申請人已經不是顧客。");
+  if (/not signed in/i.test(raw)) return t("請先登入。");
+  if (/row-level security|permission|not allowed/i.test(raw)) return t("這個帳號不能做這件事。");
+  return t("申請沒有送出。");
+}
+
+export async function listMyAdminApplication() {
+  if (!isConfigured() || !session) return { ok: false, row: null };
+  try {
+    const supabase = await sdk();
+    const own = profile?.id || session.user?.id;
+    if (!own) return { ok: false, row: null };
+    const result = await supabase
+      .from("admin_applications")
+      .select("id, applicant_id, status, created_at, reviewed_at, result")
+      .eq("applicant_id", own)
+      .order("created_at", { ascending: false })
+      .limit(1)
+      .maybeSingle();
+    if (result.error) return { ok: false, message: applicationError(result.error), row: null };
+    return { ok: true, row: result.data || null };
+  } catch {
+    return { ok: false, row: null };
+  }
+}
+
+export async function applyAdminApplication() {
+  if (!isConfigured()) return { ok: false, message: t("沒有接上 Supabase。") };
+  if (!session) return { ok: false, message: t("請先登入。") };
+  if (profile?.role !== "customer") return { ok: false, message: t("只有顧客可以申請成為管理者。") };
+  try {
+    const supabase = await sdk();
+    const result = await supabase.rpc("apply_admin_application");
+    if (result.error) return { ok: false, message: applicationError(result.error) };
+    return { ok: true, row: result.data };
+  } catch {
+    return { ok: false, message: t("申請沒有送出。") };
+  }
+}
+
+export async function listAdminApplications() {
+  if (!isConfigured()) return { ok: false, rows: [] };
+  if (!isSuperAdmin()) return { ok: false, code: "forbidden", rows: [] };
+  try {
+    const supabase = await sdk();
+    const result = await supabase
+      .from("admin_applications")
+      .select("id, applicant_id, status, created_at, reviewed_at, reviewer_id, result")
+      .order("created_at", { ascending: false });
+    if (result.error) return { ok: false, message: applicationError(result.error), rows: [] };
+    return { ok: true, rows: result.data || [] };
+  } catch {
+    return { ok: false, rows: [] };
+  }
+}
+
+export async function reviewAdminApplication(id, decision) {
+  if (!isConfigured()) return { ok: false, message: t("沒有接上 Supabase。") };
+  if (!isSuperAdmin()) return { ok: false, message: t("只有最高管理者可以審核申請。") };
+  if (decision !== "approved" && decision !== "rejected") {
+    return { ok: false, message: t("審核結果不對。") };
+  }
+  try {
+    const supabase = await sdk();
+    const result = await supabase.rpc("review_admin_application", {
+      application_id: id,
+      decision,
+    });
+    if (result.error) return { ok: false, message: applicationError(result.error) };
+    return { ok: true, row: result.data };
+  } catch {
+    return { ok: false, message: t("沒有審核成。") };
   }
 }
 

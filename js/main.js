@@ -7,8 +7,8 @@ import {
   productsIn,
 } from "./data.js?v=27";
 import * as store from "./store.js?v=2";
-import * as auth from "./auth.js?v=25";
-import { t, tx, setLang, lang, productCopy, productEnglishCopy, collectionCopy, shippingStory, bagLabel, pieceCount, shippingRemain } from "./lang.js?v=14";
+import * as auth from "./auth.js?v=26";
+import { t, tx, setLang, lang, productCopy, productEnglishCopy, collectionCopy, shippingStory, bagLabel, pieceCount, shippingRemain } from "./lang.js?v=15";
 import { translateText } from "./translate.js?v=1";
 import { currencies, convertTwd, currencyCode, fxState, onFx, setCurrency, startFx } from "./fx.js?v=2";
 import { analyze, presetRange, taipeiDay } from "./overview.js?v=2";
@@ -1669,6 +1669,7 @@ function renderCustomer(profile) {
     ${configBanner()}
     <p class="account-copy">${t("這是你自己的帳戶。角色是顧客。")}${tierSentence(profile)}${lang === "en" ? " " : ""}${t("這裡不會列出其他人。")}</p>
     ${profileDl(profile, t("顧客"))}
+    ${profile?.role === "customer" ? `<section class="account-section"><h2>${t("申請成為管理者")}</h2><p class="fine">${t("送出後仍是顧客，直到最高管理者核准。被拒絕後可以再申請。")}</p><p class="form-note fine" id="apply-note" role="status"></p><div id="admin-apply"><p class="fine">${t("讀取中。")}</p></div></section>` : ""}
     <section class="account-section"><h2>${t("我的訂單")}</h2><div id="my-orders"><p class="fine">${t("讀取中。")}</p></div></section>
     ${logoutButton()}
   </div>`;
@@ -1774,7 +1775,16 @@ async function loadAdminLists() {
   if (outfits.ok) uploadedOutfits = outfits.rows;
   const activity = await auth.listActivity();
   if (token !== adminLoad) return;
+  const applications = auth.getProfile()?.role === "super_admin"
+    ? await auth.listAdminApplications()
+    : { ok: true, rows: [] };
+  if (token !== adminLoad) return;
+  const people = new Map(result.rows.map((row) => [row.id, row]));
+  const applicationSection = auth.getProfile()?.role === "super_admin"
+    ? `<section class="account-section"><h2>${t("管理者申請")}</h2><p class="fine">${t("只有最高管理者可以核准或拒絕。核准後申請人會變成管理者。拒絕後角色不變。")}</p>${applications.ok ? applicationTable(applications.rows, people) : `<p class="fine">${esc(applications.message || t("讀不到申請。"))}</p>`}</section>`
+    : "";
   current.innerHTML = `
+    ${applicationSection}
     <section class="account-section"><h2>${t("待核准訂單")}</h2>${orderNote}${waiting.length ? "" : `<p class="fine">${t("目前沒有待核准的訂單。")}</p>`}${ordersTable(waiting, "approve")}</section>
     <section class="account-section"><h2>${t("已核准訂單")}</h2>${ordersTable(approved, "notice")}</section>
     <section class="account-section"><h2>${t("訂單紀錄")}</h2>${ordersTable(recorded, "record")}</section>
@@ -2051,8 +2061,20 @@ function activityLabel(action) {
     order_approved: t("核准訂單"),
     order_completed: t("完成訂單"),
     role_updated: t("變更角色"),
+    admin_application_submitted: t("送出管理者申請"),
+    admin_application_approved: t("核准管理者申請"),
+    admin_application_rejected: t("拒絕管理者申請"),
   };
   return labels[action] || action;
+}
+
+function activityDetail(detail) {
+  if (!detail || typeof detail !== "object") return "—";
+  const parts = [];
+  if (detail.before != null) parts.push(`${t("之前")} ${JSON.stringify(detail.before)}`);
+  if (detail.after != null) parts.push(`${t("之後")} ${JSON.stringify(detail.after)}`);
+  if (detail.result) parts.push(`${t("結果")} ${detail.result}`);
+  return parts.length ? parts.join(" · ") : "—";
 }
 
 function activityTable(rows) {
@@ -2062,8 +2084,79 @@ function activityTable(rows) {
     <td>${esc(row.actor_role || "—")}</td>
     <td>${esc(activityLabel(row.action))}</td>
     <td>${esc(row.target_table || "")} ${esc(row.target_id || "")}</td>
+    <td>${esc(activityDetail(row.detail))}</td>
   </tr>`).join("");
-  return `<div class="account-table-wrap"><table class="account-table"><thead><tr><th>${t("時間")}</th><th>${t("角色")}</th><th>${t("操作")}</th><th>${t("對象")}</th></tr></thead><tbody>${body}</tbody></table></div>`;
+  return `<div class="account-table-wrap"><table class="account-table"><thead><tr><th>${t("時間")}</th><th>${t("角色")}</th><th>${t("操作")}</th><th>${t("對象")}</th><th>${t("前後與結果")}</th></tr></thead><tbody>${body}</tbody></table></div>`;
+}
+
+function applicationStatus(status) {
+  if (status === "approved") return t("已核准");
+  if (status === "rejected") return t("已拒絕");
+  return t("待審核");
+}
+
+function applicationTable(rows, people) {
+  if (!rows.length) return `<p class="fine">${t("目前沒有管理者申請。")}</p>`;
+  const body = rows.map((row) => {
+    const person = people.get(row.applicant_id) || {};
+    const pending = row.status === "pending";
+    return `<tr>
+      <td>${esc(taipeiStamp(row.created_at))}</td>
+      <td>${esc(person.email || row.applicant_id || "—")}</td>
+      <td>${esc(applicationStatus(row.status))}</td>
+      <td>${pending
+        ? `<button class="btn" type="button" data-review-application="${esc(row.id || "")}" data-decision="approved">${t("核准")}</button>
+           <button class="btn" type="button" data-review-application="${esc(row.id || "")}" data-decision="rejected">${t("拒絕")}</button>`
+        : esc(row.reviewed_at ? taipeiStamp(row.reviewed_at) : "—")}</td>
+    </tr>`;
+  }).join("");
+  return `<div class="account-table-wrap"><table class="account-table"><thead><tr><th>${t("時間")}</th><th>${t("申請人")}</th><th>${t("狀態")}</th><th>${t("審核")}</th></tr></thead><tbody>${body}</tbody></table></div>`;
+}
+
+async function loadAdminApply() {
+  const box = document.getElementById("admin-apply");
+  if (!box) return;
+  const result = await auth.listMyAdminApplication();
+  const current = document.getElementById("admin-apply");
+  if (!current) return;
+  if (!result.ok) {
+    current.innerHTML = `<p class="fine">${esc(result.message || t("讀不到申請。"))}</p>`;
+    return;
+  }
+  const row = result.row;
+  if (row?.status === "pending") {
+    current.innerHTML = `<p class="fine">${t("申請審核中。你現在仍是顧客。")}</p>`;
+    return;
+  }
+  const note = row?.status === "rejected"
+    ? `<p class="fine">${t("上次申請沒有通過。可以再送一次。")}</p>`
+    : "";
+  current.innerHTML = `${note}<button class="btn" type="button" data-apply-admin>${t("送出申請")}</button>`;
+}
+
+async function sendAdminApply(button) {
+  const note = document.getElementById("apply-note");
+  if (button) button.disabled = true;
+  if (note) note.textContent = t("送出中。");
+  const result = await auth.applyAdminApplication();
+  if (note) note.textContent = result.ok ? t("申請已送出。你現在仍是顧客。") : (result.message || t("申請沒有送出。"));
+  await loadAdminApply();
+}
+
+async function reviewApplication(button) {
+  const id = button.getAttribute("data-review-application") || "";
+  const decision = button.getAttribute("data-decision") || "";
+  const note = document.getElementById("admin-note");
+  button.disabled = true;
+  if (note) note.textContent = t("送出中。");
+  const result = await auth.reviewAdminApplication(id, decision);
+  if (note) {
+    note.textContent = result.ok
+      ? (decision === "approved" ? t("已核准這筆申請。") : t("已拒絕這筆申請。"))
+      : (result.message || t("沒有審核成。"));
+  }
+  if (result.ok) loadAdminLists();
+  else button.disabled = false;
 }
 
 function csvCell(value) {
@@ -2306,6 +2399,7 @@ function renderMain() {
     loadOverview();
   }
   if (page === "account" && auth.getProfile()) loadMyOrders();
+  if (page === "account" && auth.getProfile()?.role === "customer") loadAdminApply();
   if (page === "account" && isContentEditor()) loadOutfitDesk();
   syncAccountLogin();
   if (page === "checkout") {
@@ -2669,6 +2763,18 @@ function onClick(event) {
   if (roleButton) {
     event.preventDefault();
     saveAccountRole(roleButton);
+    return;
+  }
+  const applyButton = event.target.closest("[data-apply-admin]");
+  if (applyButton) {
+    event.preventDefault();
+    sendAdminApply(applyButton);
+    return;
+  }
+  const reviewButton = event.target.closest("[data-review-application]");
+  if (reviewButton) {
+    event.preventDefault();
+    reviewApplication(reviewButton);
     return;
   }
   const stockButton = event.target.closest("[data-save-stock]");

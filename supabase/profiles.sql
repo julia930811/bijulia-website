@@ -62,7 +62,8 @@ revoke all on table public.profiles from public, anon;
 -- 只有 super_admin 改得成。email、id、created_at 不開放，避免顧客自己改信箱。
 revoke update on table public.profiles from authenticated;
 grant select on table public.profiles to authenticated;
-grant update (purchase_history, role, tier) on table public.profiles to authenticated;
+grant update (role, tier) on table public.profiles to authenticated;
+revoke truncate, trigger, references on table public.profiles from authenticated;
 
 create or replace function public.handle_user_verified()
 returns trigger
@@ -191,6 +192,10 @@ begin
   if new.tier not in ('一般顧客', '一般會員', '高級') then
     raise exception 'invalid tier';
   end if;
+  if new.role in ('content_editor', 'administrator', 'super_admin')
+     and new.tier is distinct from '高級' then
+    raise exception 'special roles stay premium';
+  end if;
   if auth.uid() is null then
     return new;
   end if;
@@ -254,15 +259,27 @@ create policy profiles_select_own_or_admin
   on public.profiles
   for select
   to authenticated
-  using (id = auth.uid() or public.is_staff());
+  using (
+    id = auth.uid()
+    or public.is_super_admin()
+    or (public.is_staff() and role is distinct from 'super_admin')
+  );
 
 drop policy if exists profiles_update_own_or_admin on public.profiles;
 create policy profiles_update_own_or_admin
   on public.profiles
   for update
   to authenticated
-  using (id = auth.uid() or public.is_staff())
-  with check (id = auth.uid() or public.is_staff());
+  using (
+    id = auth.uid()
+    or public.is_super_admin()
+    or (public.is_staff() and role is distinct from 'super_admin')
+  )
+  with check (
+    id = auth.uid()
+    or public.is_super_admin()
+    or (public.is_staff() and role is distinct from 'super_admin')
+  );
 
 update public.profiles
 set role = 'super_admin'
@@ -585,8 +602,15 @@ drop policy if exists catalog_public_read on public.catalog;
 create policy catalog_public_read
   on public.catalog
   for select
-  to anon, authenticated
-  using (true);
+  to anon
+  using (listed = true);
+
+drop policy if exists catalog_listed_or_staff on public.catalog;
+create policy catalog_listed_or_staff
+  on public.catalog
+  for select
+  to authenticated
+  using (listed = true or public.is_staff());
 
 drop policy if exists catalog_admin_insert on public.catalog;
 create policy catalog_admin_insert
@@ -741,18 +765,93 @@ language plpgsql
 security definer
 set search_path = public
 as $$
+declare
+  history jsonb;
+  already boolean := false;
+  counted integer;
+  buyer_role text;
+  buyer_tier text;
 begin
   if tg_op = 'INSERT' then
-    perform public.log_activity('order_created', 'orders', new.id::text, jsonb_build_object('total', new.total, 'shipping', new.shipping, 'status', new.status));
+    perform public.log_activity(
+      'order_created',
+      'orders',
+      new.id::text,
+      jsonb_build_object(
+        'total', new.total,
+        'shipping', new.shipping,
+        'status', new.status,
+        'before', null,
+        'after', jsonb_build_object('status', new.status),
+        'result', 'created'
+      )
+    );
     return new;
   end if;
   if old.status = 'pending' and new.status = 'approved' then
-    perform public.log_activity('payment_confirmed', 'orders', new.id::text, jsonb_build_object('payment_status', new.payment_status));
-    perform public.log_activity('order_approved', 'orders', new.id::text, jsonb_build_object('status', new.status));
+    perform public.log_activity(
+      'payment_confirmed',
+      'orders',
+      new.id::text,
+      jsonb_build_object('payment_status', new.payment_status)
+    );
+    perform public.log_activity(
+      'order_approved',
+      'orders',
+      new.id::text,
+      jsonb_build_object(
+        'before', jsonb_build_object('status', old.status),
+        'after', jsonb_build_object('status', new.status),
+        'result', 'approved'
+      )
+    );
+    if new.customer_id is not null then
+      select coalesce(p.purchase_history, '[]'::jsonb), p.role, p.tier
+        into history, buyer_role, buyer_tier
+      from public.profiles as p
+      where p.id = new.customer_id;
+      select exists (
+        select 1
+        from jsonb_array_elements(history) as item
+        where item.value->>'order_id' = new.id::text
+      ) into already;
+      if not already then
+        history := history || jsonb_build_array(jsonb_build_object(
+          'order_id', new.id::text,
+          'at', new.created_at,
+          'name', new.name,
+          'phone', new.phone,
+          'gmail', new.gmail,
+          'store', new.store,
+          'items', new.items,
+          'shipping', new.shipping,
+          'total', new.total
+        ));
+        update public.profiles
+          set purchase_history = history
+          where id = new.customer_id;
+      end if;
+      counted := public.approved_order_count(new.customer_id);
+      if buyer_role = 'customer' and counted >= 3 and buyer_tier is distinct from '高級' then
+        update public.profiles
+          set tier = '高級'
+          where id = new.customer_id
+            and role = 'customer';
+      end if;
+    end if;
     return new;
   end if;
   if old.status = 'approved' and new.status = 'recorded' then
-    perform public.log_activity('order_completed', 'orders', new.id::text, jsonb_build_object('status', new.status));
+    perform public.log_activity(
+      'order_completed',
+      'orders',
+      new.id::text,
+      jsonb_build_object(
+        'before', jsonb_build_object('status', old.status),
+        'after', jsonb_build_object('status', new.status),
+        'result', 'recorded'
+      )
+    );
   end if;
   return new;
 end;
@@ -813,6 +912,238 @@ create policy carts_own
   to authenticated
   using (customer_id = auth.uid())
   with check (customer_id = auth.uid());
+
+-- 顧客申請成為管理者。審核前仍是顧客。
+create table if not exists public.admin_applications (
+  id uuid primary key default gen_random_uuid(),
+  applicant_id uuid not null references public.profiles (id) on delete cascade,
+  status text not null default 'pending' check (status in ('pending', 'approved', 'rejected')),
+  created_at timestamptz not null default now(),
+  reviewed_at timestamptz,
+  reviewer_id uuid references public.profiles (id),
+  result text not null default ''
+);
+
+create unique index if not exists admin_applications_one_pending
+  on public.admin_applications (applicant_id)
+  where status = 'pending';
+create index if not exists admin_applications_created_idx
+  on public.admin_applications (created_at desc);
+
+alter table public.admin_applications enable row level security;
+revoke all on table public.admin_applications from public, anon, authenticated;
+grant select on table public.admin_applications to authenticated;
+
+drop policy if exists admin_applications_select_own_or_super on public.admin_applications;
+create policy admin_applications_select_own_or_super
+  on public.admin_applications
+  for select
+  to authenticated
+  using (applicant_id = auth.uid() or public.is_super_admin());
+
+create or replace function public.approved_order_count(profile_id uuid)
+returns integer
+language sql
+stable
+security definer
+set search_path = public
+as $$
+  select count(*)::integer
+  from public.orders
+  where customer_id = profile_id
+    and status in ('approved', 'recorded');
+$$;
+
+create or replace function public.sync_role_tier()
+returns trigger
+language plpgsql
+security definer
+set search_path = public
+as $$
+declare
+  counted integer;
+begin
+  if new.role in ('content_editor', 'administrator', 'super_admin') then
+    if new.tier is distinct from '高級' then
+      update public.profiles set tier = '高級' where id = new.id;
+    end if;
+    return new;
+  end if;
+  if old.role in ('content_editor', 'administrator', 'super_admin')
+     and new.role = 'customer' then
+    counted := public.approved_order_count(new.id);
+    update public.profiles
+      set tier = case when counted >= 3 then '高級' else '一般顧客' end
+      where id = new.id;
+  end if;
+  return new;
+end;
+$$;
+
+drop trigger if exists sync_role_tier on public.profiles;
+create trigger sync_role_tier
+  after update of role on public.profiles
+  for each row execute function public.sync_role_tier();
+
+create or replace function public.apply_admin_application()
+returns public.admin_applications
+language plpgsql
+security definer
+set search_path = public
+as $$
+declare
+  actor_role text;
+  created public.admin_applications;
+begin
+  if auth.uid() is null then
+    raise exception 'not signed in';
+  end if;
+  select p.role into actor_role from public.profiles as p where p.id = auth.uid();
+  if actor_role is distinct from 'customer' then
+    raise exception 'only customers can apply';
+  end if;
+  if exists (
+    select 1 from public.admin_applications
+    where applicant_id = auth.uid() and status = 'pending'
+  ) then
+    raise exception 'application already pending';
+  end if;
+  insert into public.admin_applications (applicant_id, status, result)
+  values (auth.uid(), 'pending', 'pending')
+  returning * into created;
+  perform public.log_activity(
+    'admin_application_submitted',
+    'admin_applications',
+    created.id::text,
+    jsonb_build_object(
+      'applicant_id', created.applicant_id,
+      'before', jsonb_build_object('role', actor_role, 'status', null),
+      'after', jsonb_build_object('role', actor_role, 'status', 'pending'),
+      'result', 'pending'
+    )
+  );
+  return created;
+end;
+$$;
+
+create or replace function public.review_admin_application(application_id uuid, decision text)
+returns public.admin_applications
+language plpgsql
+security definer
+set search_path = public
+as $$
+declare
+  actor_role text;
+  current_row public.admin_applications;
+  applicant_role text;
+  next_status text;
+begin
+  if auth.uid() is null then
+    raise exception 'not signed in';
+  end if;
+  select p.role into actor_role from public.profiles as p where p.id = auth.uid();
+  if actor_role is distinct from 'super_admin' then
+    raise exception 'only super_admin can review applications';
+  end if;
+  next_status := case when decision = 'approved' then 'approved' when decision = 'rejected' then 'rejected' else null end;
+  if next_status is null then
+    raise exception 'invalid decision';
+  end if;
+  select * into current_row
+  from public.admin_applications
+  where id = application_id
+  for update;
+  if not found or current_row.status is distinct from 'pending' then
+    raise exception 'application is not pending';
+  end if;
+  select p.role into applicant_role from public.profiles as p where p.id = current_row.applicant_id;
+  if next_status = 'approved' then
+    if applicant_role is distinct from 'customer' then
+      raise exception 'applicant is no longer a customer';
+    end if;
+    update public.profiles
+      set role = 'administrator'
+      where id = current_row.applicant_id
+        and role = 'customer';
+  end if;
+  update public.admin_applications
+    set status = next_status,
+        reviewed_at = now(),
+        reviewer_id = auth.uid(),
+        result = next_status
+    where id = current_row.id
+    returning * into current_row;
+  perform public.log_activity(
+    case when next_status = 'approved' then 'admin_application_approved' else 'admin_application_rejected' end,
+    'admin_applications',
+    current_row.id::text,
+    jsonb_build_object(
+      'applicant_id', current_row.applicant_id,
+      'before', jsonb_build_object('role', applicant_role, 'status', 'pending'),
+      'after', jsonb_build_object(
+        'role', case when next_status = 'approved' then 'administrator' else applicant_role end,
+        'status', next_status
+      ),
+      'result', next_status
+    )
+  );
+  return current_row;
+end;
+$$;
+
+revoke all on function public.approved_order_count(uuid) from public, anon, authenticated;
+revoke all on function public.sync_role_tier() from public, anon, authenticated;
+revoke all on function public.apply_admin_application() from public, anon;
+grant execute on function public.apply_admin_application() to authenticated;
+revoke all on function public.review_admin_application(uuid, text) from public, anon;
+grant execute on function public.review_admin_application(uuid, text) to authenticated;
+
+update public.profiles
+set tier = '高級'
+where role in ('content_editor', 'administrator', 'super_admin')
+  and tier is distinct from '高級';
+
+insert into public.activity_log (actor_id, actor_role, action, target_table, target_id, detail)
+select
+  null,
+  'system',
+  'order_created',
+  'orders',
+  o.id::text,
+  jsonb_build_object(
+    'total', o.total,
+    'shipping', o.shipping,
+    'status', o.status,
+    'before', null,
+    'after', jsonb_build_object('status', o.status),
+    'result', 'created',
+    'backfill', true
+  )
+from public.orders as o
+where not exists (
+  select 1 from public.activity_log as a
+  where a.action = 'order_created' and a.target_id = o.id::text
+);
+
+insert into public.activity_log (actor_id, actor_role, action, target_table, target_id, detail)
+select
+  null,
+  'system',
+  'order_approved',
+  'orders',
+  o.id::text,
+  jsonb_build_object(
+    'before', jsonb_build_object('status', 'pending'),
+    'after', jsonb_build_object('status', o.status),
+    'result', 'approved',
+    'backfill', true
+  )
+from public.orders as o
+where o.status in ('approved', 'recorded')
+  and not exists (
+    select 1 from public.activity_log as a
+    where a.action = 'order_approved' and a.target_id = o.id::text
+  );
 
 -- 既有商品補進 catalog。已有的列不改價格，也不改存貨。
 insert into public.catalog (slug, name, price, currency, category, stock, image, description, listed)
