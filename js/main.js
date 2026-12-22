@@ -7,8 +7,9 @@ import {
   productsIn,
 } from "./data.js?v=27";
 import * as store from "./store.js?v=2";
-import * as auth from "./auth.js?v=24";
-import { t, tx, setLang, lang, productCopy, collectionCopy, shippingStory, bagLabel, pieceCount, shippingRemain } from "./lang.js?v=13";
+import * as auth from "./auth.js?v=25";
+import { t, tx, setLang, lang, productCopy, productEnglishCopy, collectionCopy, shippingStory, bagLabel, pieceCount, shippingRemain } from "./lang.js?v=14";
+import { translateText } from "./translate.js?v=1";
 import { currencies, convertTwd, currencyCode, fxState, onFx, setCurrency, startFx } from "./fx.js?v=2";
 import { analyze, presetRange, taipeiDay } from "./overview.js?v=2";
 
@@ -432,7 +433,7 @@ function colorPicker(product) {
 }
 
 function line(item, compact) {
-  const product = productBySlug(item.slug);
+  const product = productCopy(productBySlug(item.slug));
   if (!product) return "";
   const tone = colorById(product, item.color);
   const image = tone ? tone.image : product.image;
@@ -1797,7 +1798,12 @@ async function loadAdminLists() {
       <p class="fine" id="catalog-editing"></p>
       <form class="account-form" id="catalog-form">
         <input name="slug" type="hidden" value="">
-        <label class="field"><span>${t("名稱")}</span><input name="name" type="text" required></label>
+        <p class="fine">${t("寫其中一種語言，另一種會自動翻譯。翻譯後可以再改。")}</p>
+        <div class="bilingual">
+          <label class="field"><span>${t("中文名稱")}</span><input name="name_zh" type="text" data-copy="name" data-lang="zh"></label>
+          <label class="field"><span>${t("英文名稱")}</span><input name="name_en" type="text" data-copy="name" data-lang="en"></label>
+        </div>
+        <p class="fine" id="catalog-translate" role="status"></p>
         <label class="field"><span>${t("價格（NT$）")}</span><input name="price" type="number" min="0" step="1" required></label>
         <label class="field"><span>${t("分類")}</span>
           <select name="category">
@@ -1806,7 +1812,10 @@ async function loadAdminLists() {
           </select>
         </label>
         <label class="field"><span>${t("存貨")}</span><input name="stock" type="number" min="0" step="1" value="1" required></label>
-        <label class="field"><span>${t("說明")}</span><textarea name="description" rows="3"></textarea></label>
+        <div class="bilingual">
+          <label class="field"><span>${t("中文說明")}</span><textarea name="description_zh" rows="3" data-copy="description" data-lang="zh"></textarea></label>
+          <label class="field"><span>${t("英文說明")}</span><textarea name="description_en" rows="3" data-copy="description" data-lang="en"></textarea></label>
+        </div>
         <label class="field"><span>${t("照片")}</span><input name="photo" type="file" accept="image/jpeg,image/png,image/webp,image/gif" required></label>
         <div class="catalog-actions">
           <button class="btn" type="submit">${t("上傳")}</button>
@@ -1957,11 +1966,15 @@ function clearColorStock(product) {
 
 function applyCatalogFields(product, row) {
   if (row.name) product.name = row.name;
+  if (typeof row.name_zh === "string") product.nameZh = row.name_zh;
+  if (typeof row.name_en === "string") product.nameEn = row.name_en;
   if (row.price !== null && row.price !== undefined && row.price !== "") {
     const price = Math.round(Number(row.price));
     if (Number.isInteger(price) && price >= 0) product.price = price;
   }
   if (typeof row.description === "string" && row.description) product.description = row.description;
+  if (typeof row.description_zh === "string") product.descriptionZh = row.description_zh;
+  if (typeof row.description_en === "string") product.descriptionEn = row.description_en;
   if (row.category === "necklace" || row.category === "sticker") product.category = row.category;
   if (row.image && row.image !== product.image) {
     const rest = (product.images || []).filter((src) => src !== row.image && src !== product.image);
@@ -2012,6 +2025,10 @@ function applyCatalog(rows) {
       length: "",
       materials: "",
       description: row.description || "",
+      nameZh: row.name_zh || "",
+      nameEn: row.name_en || "",
+      descriptionZh: row.description_zh || "",
+      descriptionEn: row.description_en || "",
       details: "",
       uploaded: true,
       unlisted: row.listed === false,
@@ -2555,7 +2572,7 @@ function searchPool(query) {
   const list = products.filter((item) => {
     if (item.unlisted) return false;
     const collection = collectionBySlug(item.collection);
-    const hay = [item.name, item.description, item.details, item.materials, item.category, collection ? collection.name : ""]
+    const hay = [item.name, item.nameZh, item.nameEn, item.description, item.descriptionZh, item.descriptionEn, item.details, item.materials, item.category, collection ? collection.name : ""]
       .join(" ")
       .toLowerCase();
     return hay.includes(text);
@@ -2566,13 +2583,16 @@ function searchPool(query) {
 function renderSearch(query) {
   const { label, list } = searchPool(query);
   const box = document.getElementById("search-results");
-  const rows = list.map((item) => `
-    <a class="search-hit" href="${productHref(item)}">
-      <img src="${item.image}" alt="" class="${fitClass(item)}">
-      <strong class="${item.category === "necklace" ? "is-taipei" : ""}">${esc(item.name)}</strong>
-      <span>${page === "shop" || page === "product" ? stickerPrice(item) : priceText(item)}</span>
+  const rows = list.map((item) => {
+    const shown = productCopy(item);
+    return `
+    <a class="search-hit" href="${productHref(shown)}">
+      <img src="${shown.image}" alt="" class="${fitClass(shown)}">
+      <strong class="${shown.category === "necklace" ? "is-taipei" : ""}">${esc(shown.name)}</strong>
+      <span>${page === "shop" || page === "product" ? stickerPrice(shown) : priceText(shown)}</span>
     </a>
-  `).join("");
+  `;
+  }).join("");
   const empty = query.trim() && !list.length ? `<p class="fine">${t("試試玫瑰、珍珠、蕾絲或貝殼。")}</p>` : "";
   box.innerHTML = `<p class="search-label">${esc(label)}</p>${rows}${empty}`;
 }
@@ -2931,13 +2951,94 @@ async function saveStockRow(button) {
   loadAdminLists();
 }
 
+async function completeCatalogCopy(form) {
+  const pairs = [
+    ["name_zh", "name_en"],
+    ["description_zh", "description_en"],
+  ];
+  for (const [zhName, enName] of pairs) {
+    const zh = form.elements[zhName];
+    const en = form.elements[enName];
+    if (!zh || !en) continue;
+    try {
+      if (zh.value.trim() && !en.value.trim()) {
+        en.value = await translateText(zh.value, "zh-TW", "en");
+        en.dataset.auto = "1";
+      } else if (en.value.trim() && !zh.value.trim()) {
+        zh.value = await translateText(en.value, "en", "zh-TW");
+        zh.dataset.auto = "1";
+      }
+    } catch {
+      /* 一邊沒翻成，仍可先存已寫的語言。 */
+    }
+  }
+}
+
+function catalogCopy(form) {
+  const nameZh = String(form.elements.name_zh?.value || "").trim();
+  const nameEn = String(form.elements.name_en?.value || "").trim();
+  const descriptionZh = String(form.elements.description_zh?.value || "").trim();
+  const descriptionEn = String(form.elements.description_en?.value || "").trim();
+  return {
+    nameZh,
+    nameEn,
+    descriptionZh,
+    descriptionEn,
+    name: nameEn || nameZh,
+    description: descriptionZh || descriptionEn,
+  };
+}
+
+function markCopyManual(field) {
+  if (field) field.dataset.auto = "";
+}
+
+const copyTranslate = { timer: 0, seq: 0 };
+
+function scheduleCatalogTranslate(field) {
+  const form = field?.form;
+  if (!form || form.id !== "catalog-form" || !field.dataset.copy) return;
+  markCopyManual(field);
+  const otherLang = field.dataset.lang === "zh" ? "en" : "zh";
+  const other = form.querySelector(`[data-copy="${field.dataset.copy}"][data-lang="${otherLang}"]`);
+  if (!other) return;
+  if (other.value.trim() && other.dataset.auto !== "1") return;
+  window.clearTimeout(copyTranslate.timer);
+  const source = field.value;
+  const seq = ++copyTranslate.seq;
+  const note = document.getElementById("catalog-translate");
+  if (!source.trim()) {
+    if (other.dataset.auto === "1") other.value = "";
+    if (note) note.textContent = "";
+    return;
+  }
+  if (note) note.textContent = t("翻譯中。");
+  copyTranslate.timer = window.setTimeout(async () => {
+    try {
+      const translated = await translateText(source, field.dataset.lang === "zh" ? "zh-TW" : "en", otherLang === "zh" ? "zh-TW" : "en");
+      if (seq !== copyTranslate.seq) return;
+      if (other.value.trim() && other.dataset.auto !== "1") return;
+      other.value = translated;
+      other.dataset.auto = "1";
+      if (note) note.textContent = "";
+    } catch {
+      if (seq !== copyTranslate.seq) return;
+      if (note) note.textContent = t("翻譯沒有完成，可以自己填另一種語言。");
+    }
+  }, 450);
+}
+
 function editProduct(slug) {
   const product = productBySlug(slug);
   const form = document.getElementById("catalog-form");
   const note = document.getElementById("catalog-editing");
   if (!product || !form) return;
+  const english = productEnglishCopy(product.slug);
   form.elements.slug.value = product.slug;
-  form.elements.name.value = product.name;
+  form.elements.name_zh.value = product.nameZh || "";
+  form.elements.name_en.value = product.nameEn || product.name || "";
+  form.elements.name_zh.dataset.auto = "";
+  form.elements.name_en.dataset.auto = "";
   form.elements.price.value = String(Math.max(0, Math.round(Number(product.price) || 0)));
   form.elements.category.value = product.category === "sticker" ? "sticker" : "necklace";
   const counted = product.colors && product.colors.some((color) => Number.isInteger(color.stock));
@@ -2945,7 +3046,10 @@ function editProduct(slug) {
   else if (Number.isInteger(product.stock)) form.elements.stock.value = String(product.stock);
   else if (product.soldOut) form.elements.stock.value = "0";
   else form.elements.stock.value = "";
-  form.elements.description.value = product.description || "";
+  form.elements.description_zh.value = product.descriptionZh || product.description || "";
+  form.elements.description_en.value = product.descriptionEn || english?.description || "";
+  form.elements.description_zh.dataset.auto = "";
+  form.elements.description_en.dataset.auto = "";
   form.elements.photo.required = false;
   const submit = form.querySelector("[type=submit]");
   if (submit) submit.textContent = t("儲存");
@@ -2967,13 +3071,15 @@ function editProduct(slug) {
 
 async function saveEditedProduct(form) {
   const note = document.getElementById("admin-note");
+  await completeCatalogCopy(form);
   const data = new FormData(form);
   const product = productBySlug(String(data.get("slug") || "").trim());
-  const name = String(data.get("name") || "").trim();
+  const copy = catalogCopy(form);
+  const name = copy.name;
   const price = Number(data.get("price"));
   const stock = Number(data.get("stock"));
   const category = data.get("category") === "sticker" ? "sticker" : "necklace";
-  const description = String(data.get("description") || "").trim();
+  const description = copy.description;
   const file = data.get("photo");
   if (!product || !name || !Number.isInteger(price) || price < 0 || !Number.isInteger(stock) || stock < 0) {
     if (note) note.textContent = t("請填名稱、價格和存貨。價格和存貨都要是整數。");
@@ -2988,10 +3094,14 @@ async function saveEditedProduct(form) {
   const result = await auth.updateProduct({
     product,
     name,
+    nameZh: copy.nameZh,
+    nameEn: copy.nameEn,
     price,
     stock,
     category,
     description,
+    descriptionZh: copy.descriptionZh,
+    descriptionEn: copy.descriptionEn,
     file: file && file.size ? file : null,
   });
   if (button) button.disabled = false;
@@ -3073,12 +3183,14 @@ async function setOutfitRow(button) {
 
 async function uploadProduct(form) {
   const note = document.getElementById("admin-note");
+  await completeCatalogCopy(form);
   const data = new FormData(form);
-  const name = String(data.get("name") || "").trim();
+  const copy = catalogCopy(form);
+  const name = copy.name;
   const price = Number(data.get("price"));
   const stock = Number(data.get("stock"));
   const category = data.get("category") === "sticker" ? "sticker" : "necklace";
-  const description = String(data.get("description") || "").trim();
+  const description = copy.description;
   const file = data.get("photo");
   if (!name || !Number.isInteger(price) || price < 0 || !Number.isInteger(stock) || stock < 0) {
     if (note) note.textContent = t("請填名稱、價格和存貨。價格和存貨都要是整數。");
@@ -3096,10 +3208,14 @@ async function uploadProduct(form) {
   if (button) button.disabled = true;
   const result = await auth.createProduct({
     name,
+    nameZh: copy.nameZh,
+    nameEn: copy.nameEn,
     price,
     stock,
     category,
     description,
+    descriptionZh: copy.descriptionZh,
+    descriptionEn: copy.descriptionEn,
     file,
     taken: products.map((item) => item.slug),
   });
@@ -3110,6 +3226,9 @@ async function uploadProduct(form) {
   }
   applyCatalog([result.row]);
   form.reset();
+  form.querySelectorAll("[data-copy]").forEach((field) => { field.dataset.auto = ""; });
+  const translateNote = document.getElementById("catalog-translate");
+  if (translateNote) translateNote.textContent = "";
   if (note) note.textContent = tx(`${name} 已上傳。`, `${name} is uploaded.`);
   loadAdminLists();
 }
@@ -3361,6 +3480,7 @@ function onInput(event) {
     return;
   }
   if (event.target.id === "q") renderSearch(event.target.value);
+  if (event.target.closest("#catalog-form") && event.target.matches("[data-copy]")) scheduleCatalogTranslate(event.target);
   if (event.target.closest("#register-form, #reset-form") && (event.target.name === "password" || event.target.name === "confirm")) {
     paintPasswordHints(event.target.form);
   }

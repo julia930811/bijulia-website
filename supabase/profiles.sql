@@ -552,11 +552,26 @@ create table if not exists public.catalog (
   description text not null default '',
   -- listed 為 false 就是下架，商店、搜尋和首頁不再顯示。存貨可以是空的，避免沒填數量時被存成 0。
   listed boolean not null default true,
+  -- 後台上傳時可同時存中文與英文。name / description 仍保留，給舊的讀取方式。
+  name_zh text not null default '',
+  name_en text not null default '',
+  description_zh text not null default '',
+  description_en text not null default '',
   created_at timestamptz not null default now()
 );
 
 alter table public.catalog add column if not exists color_stock jsonb;
 alter table public.catalog add column if not exists listed boolean not null default true;
+alter table public.catalog add column if not exists name_zh text not null default '';
+alter table public.catalog add column if not exists name_en text not null default '';
+alter table public.catalog add column if not exists description_zh text not null default '';
+alter table public.catalog add column if not exists description_en text not null default '';
+
+update public.catalog
+set
+  name_en = case when coalesce(name_en, '') = '' then coalesce(name, '') else name_en end,
+  description_zh = case when coalesce(description_zh, '') = '' then coalesce(description, '') else description_zh end
+where coalesce(name_en, '') = '' or coalesce(description_zh, '') = '';
 alter table public.catalog alter column stock drop not null;
 alter table public.catalog alter column stock drop default;
 

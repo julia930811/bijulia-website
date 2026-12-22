@@ -1,5 +1,5 @@
 import { SUPABASE_ANON_KEY, SUPABASE_URL } from "./supabase.env.js?v=2";
-import { t } from "./lang.js?v=13";
+import { t } from "./lang.js?v=14";
 
 const FULL_COLUMNS = "id, email, role, created_at, name, phone, address, tier, purchase_history";
 const CORE_COLUMNS = "id, email, role, created_at";
@@ -685,6 +685,15 @@ async function upsertCatalog(row, { listedRequired = false } = {}) {
     delete copy.listed;
     result = await supabase.from("catalog").upsert(copy, { onConflict: "slug" });
   }
+  const bilingual = `${result.error?.message || ""} ${result.error?.details || ""}`;
+  if (result.error && /name_zh|name_en|description_zh|description_en/i.test(bilingual)) {
+    const copy = { ...row };
+    delete copy.name_zh;
+    delete copy.name_en;
+    delete copy.description_zh;
+    delete copy.description_en;
+    result = await supabase.from("catalog").upsert(copy, { onConflict: "slug" });
+  }
   const again = `${result.error?.message || ""} ${result.error?.details || ""}`;
   if (result.error && row.stock === null && /null value|stock/i.test(again)) {
     return { ok: false, message: t("下架欄位還沒建立。請先在 Supabase 執行 profiles.sql。") };
@@ -704,6 +713,14 @@ function catalogRow(product, extra = {}) {
     description: extra.description != null ? extra.description : (product.description || ""),
     listed: extra.listed != null ? Boolean(extra.listed) : !product.unlisted,
   };
+  const nameZh = extra.nameZh != null ? extra.nameZh : product.nameZh;
+  const nameEn = extra.nameEn != null ? extra.nameEn : product.nameEn;
+  const descriptionZh = extra.descriptionZh != null ? extra.descriptionZh : product.descriptionZh;
+  const descriptionEn = extra.descriptionEn != null ? extra.descriptionEn : product.descriptionEn;
+  if (nameZh != null) row.name_zh = String(nameZh || "");
+  if (nameEn != null) row.name_en = String(nameEn || "");
+  if (descriptionZh != null) row.description_zh = String(descriptionZh || "");
+  if (descriptionEn != null) row.description_en = String(descriptionEn || "");
   if (extra.colorStock) row.color_stock = extra.colorStock;
   else if (extra.stock == null && product.colorStock && typeof product.colorStock === "object") row.color_stock = product.colorStock;
   if (extra.stock != null) row.stock = extra.stock;
@@ -718,8 +735,12 @@ export async function listCatalog() {
   if (!isConfigured()) return { ok: false, code: "unconfigured", rows: [] };
   try {
     const supabase = await sdk();
-    const columns = "slug, name, price, currency, category, stock, color_stock, image, description, listed";
+    const columns = "slug, name, name_zh, name_en, price, currency, category, stock, color_stock, image, description, description_zh, description_en, listed";
     let result = await supabase.from("catalog").select(columns).order("created_at", { ascending: true });
+    const bilingual = `${result.error?.message || ""} ${result.error?.details || ""}`;
+    if (result.error && /name_zh|name_en|description_zh|description_en/i.test(bilingual)) {
+      result = await supabase.from("catalog").select("slug, name, price, currency, category, stock, color_stock, image, description, listed").order("created_at", { ascending: true });
+    }
     const first = `${result.error?.message || ""} ${result.error?.details || ""}`;
     if (result.error && /listed/i.test(first)) {
       result = await supabase.from("catalog").select("slug, name, price, currency, category, stock, color_stock, image, description").order("created_at", { ascending: true });
@@ -792,10 +813,10 @@ function productSlug(name, taken) {
   return slug;
 }
 
-export async function createProduct({ name, price, stock, category, description, file, taken }) {
+export async function createProduct({ name, nameZh, nameEn, price, stock, category, description, descriptionZh, descriptionEn, file, taken }) {
   if (!isConfigured()) return { ok: false, message: t("沒有接上 Supabase。") };
   if (!isStaff()) return { ok: false, message: t("只有管理者可以上傳商品。") };
-  const slug = productSlug(name, taken);
+  const slug = productSlug(nameEn || name || nameZh, taken);
   const ext = String(file?.name || "photo.jpg").split(".").pop().toLowerCase().replace(/[^a-z0-9]/g, "") || "jpg";
   const path = `${slug}-${Date.now()}.${ext}`;
   try {
@@ -815,8 +836,21 @@ export async function createProduct({ name, price, stock, category, description,
       stock: Math.max(0, Math.round(Number(stock) || 0)),
       image,
       description: String(description || "").trim(),
+      name_zh: String(nameZh || "").trim(),
+      name_en: String(nameEn || "").trim(),
+      description_zh: String(descriptionZh || "").trim(),
+      description_en: String(descriptionEn || "").trim(),
     };
-    const inserted = await supabase.from("catalog").insert(row).select("slug, name, price, currency, category, stock, image, description").maybeSingle();
+    let inserted = await supabase.from("catalog").insert(row).select("slug, name, name_zh, name_en, price, currency, category, stock, image, description, description_zh, description_en").maybeSingle();
+    const missingCopy = `${inserted.error?.message || ""} ${inserted.error?.details || ""}`;
+    if (inserted.error && /name_zh|name_en|description_zh|description_en/i.test(missingCopy)) {
+      const plain = { ...row };
+      delete plain.name_zh;
+      delete plain.name_en;
+      delete plain.description_zh;
+      delete plain.description_en;
+      inserted = await supabase.from("catalog").insert(plain).select("slug, name, price, currency, category, stock, image, description").maybeSingle();
+    }
     if (inserted.error) return { ok: false, message: catalogError(inserted.error) };
     return { ok: true, row: inserted.data || row };
   } catch {
@@ -824,7 +858,7 @@ export async function createProduct({ name, price, stock, category, description,
   }
 }
 
-export async function updateProduct({ product, name, price, stock, category, description, file }) {
+export async function updateProduct({ product, name, nameZh, nameEn, price, stock, category, description, descriptionZh, descriptionEn, file }) {
   if (!isConfigured()) return { ok: false, message: t("沒有接上 Supabase。") };
   if (!isStaff()) return { ok: false, message: t("只有管理者可以改商品。") };
   let image = product.image || "";
@@ -846,6 +880,10 @@ export async function updateProduct({ product, name, price, stock, category, des
       price: Math.max(0, Math.round(Number(price) || 0)),
       category: category === "sticker" ? "sticker" : "necklace",
       description: String(description || "").trim(),
+      nameZh: String(nameZh || "").trim(),
+      nameEn: String(nameEn || "").trim(),
+      descriptionZh: String(descriptionZh || "").trim(),
+      descriptionEn: String(descriptionEn || "").trim(),
       image,
       listed: !product.unlisted,
     };

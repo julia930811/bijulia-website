@@ -306,6 +306,13 @@ const en = {
   "沒有接上 Supabase，訂單沒有核准。": "Supabase isn't connected, so the order was not approved.",
   "已改成一般會員。在社群分享商品後，下次免運。": "Now a member. After sharing a piece, the next order ships free.",
   "請填名稱、價格和存貨。價格和存貨都要是整數。": "Please fill in name, price, and stock. Price and stock must be whole numbers.",
+  "中文名稱": "Chinese name",
+  "英文名稱": "English name",
+  "中文說明": "Chinese description",
+  "英文說明": "English description",
+  "寫其中一種語言，另一種會自動翻譯。翻譯後可以再改。": "Write in either language. The other side translates on its own. You can edit the translation.",
+  "翻譯中。": "Translating.",
+  "翻譯沒有完成，可以自己填另一種語言。": "The translation did not finish. You can fill in the other language yourself.",
   "請匯款到工作室的銀行帳戶。這個頁面不會扣款。": "Transfer the payment to the studio's bank account. This page does not charge you.",
   "請先匯款。管理者在後台核准後，這筆訂單才成立。": "Transfer first. The order is confirmed when an admin approves it.",
   "已註冊並登入。不用驗證信箱，也不用等管理者核准。": "Registered and signed in. No email confirmation, and no wait for admin approval.",
@@ -466,17 +473,31 @@ export function setLang(next) {
   if (meta) meta.setAttribute("content", lang === "en" ? enMeta : zhMeta);
 }
 
+export function productEnglishCopy(slug) {
+  return productEn[slug] || null;
+}
+
 export function productCopy(product) {
-  if (!product || lang !== "en") return product;
-  const extra = productEn[product.slug];
-  if (!extra) return product;
-  const base = originalProducts[product.slug];
+  if (!product) return product;
   const next = { ...product };
-  for (const key of ["length", "materials", "description", "details", "unit"]) {
-    if (!extra[key]) continue;
-    if (key === "description" && base && product.description !== base.description) continue;
-    next[key] = extra[key];
+  if (lang === "en") {
+    if (product.nameEn) next.name = product.nameEn;
+    const extra = productEn[product.slug];
+    const base = originalProducts[product.slug];
+    if (product.descriptionEn) next.description = product.descriptionEn;
+    if (extra) {
+      for (const key of ["length", "materials", "description", "details", "unit"]) {
+        if (!extra[key]) continue;
+        if (key === "description" && next.description !== product.description) continue;
+        if (key === "description" && product.descriptionEn) continue;
+        if (key === "description" && base && product.description !== base.description) continue;
+        next[key] = extra[key];
+      }
+    }
+    return next;
   }
+  if (product.nameZh) next.name = product.nameZh;
+  if (product.descriptionZh) next.description = product.descriptionZh;
   return next;
 }
 
