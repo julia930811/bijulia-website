@@ -344,7 +344,7 @@ set search_path = public
 as $$
 declare
   item jsonb;
-  slug text;
+  item_slug text;
   qty integer;
   color text;
   unit integer;
@@ -386,17 +386,17 @@ begin
   end if;
   for item in select value from jsonb_array_elements(new.items)
   loop
-    slug := btrim(coalesce(item->>'slug', ''));
+    item_slug := btrim(coalesce(item->>'slug', ''));
     begin
       qty := (item->>'qty')::integer;
     exception when others then
       raise exception 'invalid item';
     end;
     color := nullif(btrim(coalesce(item->>'color', '')), '');
-    if slug = '' or qty is null or qty < 1 or qty > 99 then
+    if item_slug = '' or qty is null or qty < 1 or qty > 99 then
       raise exception 'invalid item';
     end if;
-    select * into product from public.catalog where catalog.slug = slug for update;
+    select * into product from public.catalog where catalog.slug = item_slug for update;
     if not found or product.listed is distinct from true then
       raise exception 'unavailable';
     end if;
@@ -414,18 +414,18 @@ begin
       product.stock := color_left;
       update public.catalog
         set color_stock = product.color_stock, stock = product.stock
-        where catalog.slug = slug;
+        where catalog.slug = item_slug;
     else
       if product.stock is null or product.stock < qty then
         raise exception 'insufficient stock';
       end if;
       update public.catalog
         set stock = catalog.stock - qty
-        where catalog.slug = slug;
+        where catalog.slug = item_slug;
     end if;
     goods := goods + unit * qty;
     rebuilt := rebuilt || jsonb_build_array(jsonb_build_object(
-      'slug', slug,
+      'slug', item_slug,
       'name', case
         when color is null then product.name
         when color = 'black' then product.name || ' (Black)'

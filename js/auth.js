@@ -141,7 +141,7 @@ function chineseAuthError(error) {
   if (/failed to fetch|network|load failed/i.test(message)) {
     return t("連不上 Supabase。");
   }
-  if (/relation|schema cache|column|profiles|orders/i.test(message)) {
+  if (/schema cache|could not find the table|relation .* does not exist/i.test(message)) {
     return t("讀不到訂單或帳戶資料表。請先在 BiJulia 的 Supabase 執行資料表設定。");
   }
   return t("沒有完成。請再試一次。");
