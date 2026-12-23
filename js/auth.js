@@ -1,5 +1,5 @@
 import { SUPABASE_ANON_KEY, SUPABASE_URL } from "./supabase.env.js?v=2";
-import { t } from "./lang.js?v=16";
+import { t } from "./lang.js?v=17";
 
 const FULL_COLUMNS = "id, email, role, created_at, name, phone, address, tier, purchase_history";
 const CORE_COLUMNS = "id, email, role, created_at";
@@ -915,7 +915,8 @@ function applicationError(error) {
   if (/schema cache|relation .*admin_applications|function .*admin_application/i.test(raw)) {
     return t("申請資料表還沒建立。請先在 Supabase 執行 profiles.sql。");
   }
-  if (/only customers can apply/i.test(raw)) return t("只有顧客可以申請成為管理者。");
+  if (/only customers can apply/i.test(raw)) return t("只有顧客可以申請角色。");
+  if (/invalid requested role/i.test(raw)) return t("申請的角色不對。");
   if (/application already pending/i.test(raw)) return t("已經有一筆待審核的申請。");
   if (/only super_admin can review/i.test(raw)) return t("只有最高管理者可以審核申請。");
   if (/application is not pending/i.test(raw)) return t("這筆申請已經不是待審核。");
@@ -933,7 +934,7 @@ export async function listMyAdminApplication() {
     if (!own) return { ok: false, row: null };
     const result = await supabase
       .from("admin_applications")
-      .select("id, applicant_id, status, created_at, reviewed_at, result")
+      .select("id, applicant_id, status, created_at, reviewed_at, result, requested_role")
       .eq("applicant_id", own)
       .order("created_at", { ascending: false })
       .limit(1)
@@ -945,13 +946,15 @@ export async function listMyAdminApplication() {
   }
 }
 
-export async function applyAdminApplication() {
+export async function applyAdminApplication(requestedRole) {
   if (!isConfigured()) return { ok: false, message: t("沒有接上 Supabase。") };
   if (!session) return { ok: false, message: t("請先登入。") };
-  if (profile?.role !== "customer") return { ok: false, message: t("只有顧客可以申請成為管理者。") };
+  if (profile?.role !== "customer") return { ok: false, message: t("只有顧客可以申請角色。") };
+  const wanted = requestedRole === "content_editor" ? "content_editor" : requestedRole === "administrator" ? "administrator" : "";
+  if (!wanted) return { ok: false, message: t("申請的角色不對。") };
   try {
     const supabase = await sdk();
-    const result = await supabase.rpc("apply_admin_application");
+    const result = await supabase.rpc("apply_admin_application", { requested_role: wanted });
     if (result.error) return { ok: false, message: applicationError(result.error) };
     return { ok: true, row: result.data };
   } catch {
@@ -966,7 +969,7 @@ export async function listAdminApplications() {
     const supabase = await sdk();
     const result = await supabase
       .from("admin_applications")
-      .select("id, applicant_id, status, created_at, reviewed_at, reviewer_id, result")
+      .select("id, applicant_id, status, created_at, reviewed_at, reviewer_id, result, requested_role")
       .order("created_at", { ascending: false });
     if (result.error) return { ok: false, message: applicationError(result.error), rows: [] };
     return { ok: true, rows: result.data || [] };

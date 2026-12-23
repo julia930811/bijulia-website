@@ -7,8 +7,8 @@ import {
   productsIn,
 } from "./data.js?v=27";
 import * as store from "./store.js?v=2";
-import * as auth from "./auth.js?v=27";
-import { t, tx, setLang, lang, productCopy, productEnglishCopy, collectionCopy, shippingStory, bagLabel, pieceCount, shippingRemain } from "./lang.js?v=16";
+import * as auth from "./auth.js?v=28";
+import { t, tx, setLang, lang, productCopy, productEnglishCopy, collectionCopy, shippingStory, bagLabel, pieceCount, shippingRemain } from "./lang.js?v=17";
 import { translateText } from "./translate.js?v=1";
 import { currencies, convertTwd, currencyCode, fxState, onFx, setCurrency, startFx } from "./fx.js?v=2";
 import { analyze, presetRange, taipeiDay } from "./overview.js?v=2";
@@ -1669,7 +1669,7 @@ function renderCustomer(profile) {
     ${configBanner()}
     <p class="account-copy">${t("這是你自己的帳戶。角色是顧客。")}${tierSentence(profile)}${lang === "en" ? " " : ""}${t("這裡不會列出其他人。")}</p>
     ${profileDl(profile, t("顧客"))}
-    ${profile?.role === "customer" ? `<section class="account-section"><h2>${t("申請成為管理者")}</h2><p class="fine">${t("送出後仍是顧客，直到最高管理者核准。被拒絕後可以再申請。")}</p><p class="form-note fine" id="apply-note" role="status"></p><div id="admin-apply"><p class="fine">${t("讀取中。")}</p></div></section>` : ""}
+    ${profile?.role === "customer" ? `<section class="account-section"><h2>${t("申請角色")}</h2><p class="fine">${t("可以申請成為內容編輯或管理者。送出後仍是顧客，直到最高管理者核准。被拒絕後可以再申請。")}</p><p class="form-note fine" id="apply-note" role="status"></p><div id="admin-apply"><p class="fine">${t("讀取中。")}</p></div></section>` : ""}
     <section class="account-section"><h2>${t("我的訂單")}</h2><div id="my-orders"><p class="fine">${t("讀取中。")}</p></div></section>
     ${logoutButton()}
   </div>`;
@@ -1781,7 +1781,7 @@ async function loadAdminLists() {
   if (token !== adminLoad) return;
   const people = new Map(result.rows.map((row) => [row.id, row]));
   const applicationSection = auth.getProfile()?.role === "super_admin"
-    ? `<section class="account-section"><h2>${t("管理者申請")}</h2><p class="fine">${t("只有最高管理者可以核准或拒絕。核准後申請人會變成管理者。拒絕後角色不變。")}</p>${applications.ok ? applicationTable(applications.rows, people) : `<p class="fine">${esc(applications.message || t("讀不到申請。"))}</p>`}</section>`
+    ? `<section class="account-section"><h2>${t("角色申請")}</h2><p class="fine">${t("只有最高管理者可以核准或拒絕。核准後申請人會變成所申請的角色。拒絕後角色不變。")}</p>${applications.ok ? applicationTable(applications.rows, people) : `<p class="fine">${esc(applications.message || t("讀不到申請。"))}</p>`}</section>`
     : "";
   current.innerHTML = `
     ${applicationSection}
@@ -2098,14 +2098,19 @@ function applicationStatus(status) {
   return t("待審核");
 }
 
+function requestedRoleLabel(role) {
+  return role === "content_editor" ? roleLabel("content_editor") : roleLabel("administrator");
+}
+
 function applicationTable(rows, people) {
-  if (!rows.length) return `<p class="fine">${t("目前沒有管理者申請。")}</p>`;
+  if (!rows.length) return `<p class="fine">${t("目前沒有角色申請。")}</p>`;
   const body = rows.map((row) => {
     const person = people.get(row.applicant_id) || {};
     const pending = row.status === "pending";
     return `<tr>
       <td>${esc(taipeiStamp(row.created_at))}</td>
       <td>${esc(person.email || row.applicant_id || "—")}</td>
+      <td>${esc(requestedRoleLabel(row.requested_role))}</td>
       <td>${esc(applicationStatus(row.status))}</td>
       <td>${pending
         ? `<button class="btn" type="button" data-review-application="${esc(row.id || "")}" data-decision="approved">${t("核准")}</button>
@@ -2113,7 +2118,7 @@ function applicationTable(rows, people) {
         : esc(row.reviewed_at ? taipeiStamp(row.reviewed_at) : "—")}</td>
     </tr>`;
   }).join("");
-  return `<div class="account-table-wrap"><table class="account-table"><thead><tr><th>${t("時間")}</th><th>${t("申請人")}</th><th>${t("狀態")}</th><th>${t("審核")}</th></tr></thead><tbody>${body}</tbody></table></div>`;
+  return `<div class="account-table-wrap"><table class="account-table"><thead><tr><th>${t("時間")}</th><th>${t("申請人")}</th><th>${t("申請的角色")}</th><th>${t("狀態")}</th><th>${t("審核")}</th></tr></thead><tbody>${body}</tbody></table></div>`;
 }
 
 async function loadAdminApply() {
@@ -2128,20 +2133,20 @@ async function loadAdminApply() {
   }
   const row = result.row;
   if (row?.status === "pending") {
-    current.innerHTML = `<p class="fine">${t("申請審核中。你現在仍是顧客。")}</p>`;
+    current.innerHTML = `<p class="fine">${esc(tx(`申請審核中。你申請的是${requestedRoleLabel(row.requested_role)}。你現在仍是顧客。`, `Your application for ${requestedRoleLabel(row.requested_role)} is waiting for review. You are still a customer.`))}</p>`;
     return;
   }
   const note = row?.status === "rejected"
     ? `<p class="fine">${t("上次申請沒有通過。可以再送一次。")}</p>`
     : "";
-  current.innerHTML = `${note}<button class="btn" type="button" data-apply-admin>${t("送出申請")}</button>`;
+  current.innerHTML = `${note}<div class="stock-actions"><button class="btn" type="button" data-apply-admin data-apply-role="content_editor">${t("申請成為內容編輯")}</button><button class="btn" type="button" data-apply-admin data-apply-role="administrator">${t("申請成為管理者")}</button></div>`;
 }
 
 async function sendAdminApply(button) {
   const note = document.getElementById("apply-note");
   if (button) button.disabled = true;
   if (note) note.textContent = t("送出中。");
-  const result = await auth.applyAdminApplication();
+  const result = await auth.applyAdminApplication(button?.getAttribute("data-apply-role") || "");
   if (note) note.textContent = result.ok ? t("申請已送出。你現在仍是顧客。") : (result.message || t("申請沒有送出。"));
   await loadAdminApply();
 }

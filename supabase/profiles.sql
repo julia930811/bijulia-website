@@ -967,7 +967,7 @@ create policy carts_own
   using (customer_id = auth.uid())
   with check (customer_id = auth.uid());
 
--- 顧客申請成為管理者。審核前仍是顧客。
+-- 顧客申請成為管理者或內容編輯。審核前仍是顧客。
 create table if not exists public.admin_applications (
   id uuid primary key default gen_random_uuid(),
   applicant_id uuid not null references public.profiles (id) on delete cascade,
@@ -975,8 +975,17 @@ create table if not exists public.admin_applications (
   created_at timestamptz not null default now(),
   reviewed_at timestamptz,
   reviewer_id uuid references public.profiles (id),
-  result text not null default ''
+  result text not null default '',
+  requested_role text not null default 'administrator'
 );
+
+alter table public.admin_applications
+  add column if not exists requested_role text not null default 'administrator';
+alter table public.admin_applications
+  drop constraint if exists admin_applications_requested_role_check;
+alter table public.admin_applications
+  add constraint admin_applications_requested_role_check
+  check (requested_role in ('administrator', 'content_editor'));
 
 create unique index if not exists admin_applications_one_pending
   on public.admin_applications (applicant_id)
@@ -1039,7 +1048,9 @@ create trigger sync_role_tier
   after update of role on public.profiles
   for each row execute function public.sync_role_tier();
 
-create or replace function public.apply_admin_application()
+drop function if exists public.apply_admin_application();
+
+create or replace function public.apply_admin_application(requested_role text default 'administrator')
 returns public.admin_applications
 language plpgsql
 security definer
@@ -1048,9 +1059,18 @@ as $$
 declare
   actor_role text;
   created public.admin_applications;
+  wanted text;
 begin
   if auth.uid() is null then
     raise exception 'not signed in';
+  end if;
+  wanted := case
+    when requested_role = 'content_editor' then 'content_editor'
+    when requested_role = 'administrator' then 'administrator'
+    else null
+  end;
+  if wanted is null then
+    raise exception 'invalid requested role';
   end if;
   select p.role into actor_role from public.profiles as p where p.id = auth.uid();
   if actor_role is distinct from 'customer' then
@@ -1062,8 +1082,8 @@ begin
   ) then
     raise exception 'application already pending';
   end if;
-  insert into public.admin_applications (applicant_id, status, result)
-  values (auth.uid(), 'pending', 'pending')
+  insert into public.admin_applications (applicant_id, status, result, requested_role)
+  values (auth.uid(), 'pending', 'pending', wanted)
   returning * into created;
   perform public.log_activity(
     'admin_application_submitted',
@@ -1071,8 +1091,9 @@ begin
     created.id::text,
     jsonb_build_object(
       'applicant_id', created.applicant_id,
+      'requested_role', created.requested_role,
       'before', jsonb_build_object('role', actor_role, 'status', null),
-      'after', jsonb_build_object('role', actor_role, 'status', 'pending'),
+      'after', jsonb_build_object('role', actor_role, 'status', 'pending', 'requested_role', created.requested_role),
       'result', 'pending'
     )
   );
@@ -1091,6 +1112,7 @@ declare
   current_row public.admin_applications;
   applicant_role text;
   next_status text;
+  next_role text;
 begin
   if auth.uid() is null then
     raise exception 'not signed in';
@@ -1110,13 +1132,17 @@ begin
   if not found or current_row.status is distinct from 'pending' then
     raise exception 'application is not pending';
   end if;
+  next_role := case
+    when current_row.requested_role = 'content_editor' then 'content_editor'
+    else 'administrator'
+  end;
   select p.role into applicant_role from public.profiles as p where p.id = current_row.applicant_id;
   if next_status = 'approved' then
     if applicant_role is distinct from 'customer' then
       raise exception 'applicant is no longer a customer';
     end if;
     update public.profiles
-      set role = 'administrator'
+      set role = next_role
       where id = current_row.applicant_id
         and role = 'customer';
   end if;
@@ -1133,9 +1159,10 @@ begin
     current_row.id::text,
     jsonb_build_object(
       'applicant_id', current_row.applicant_id,
+      'requested_role', current_row.requested_role,
       'before', jsonb_build_object('role', applicant_role, 'status', 'pending'),
       'after', jsonb_build_object(
-        'role', case when next_status = 'approved' then 'administrator' else applicant_role end,
+        'role', case when next_status = 'approved' then next_role else applicant_role end,
         'status', next_status
       ),
       'result', next_status
@@ -1147,8 +1174,8 @@ $$;
 
 revoke all on function public.approved_order_count(uuid) from public, anon, authenticated;
 revoke all on function public.sync_role_tier() from public, anon, authenticated;
-revoke all on function public.apply_admin_application() from public, anon;
-grant execute on function public.apply_admin_application() to authenticated;
+revoke all on function public.apply_admin_application(text) from public, anon;
+grant execute on function public.apply_admin_application(text) to authenticated;
 revoke all on function public.review_admin_application(uuid, text) from public, anon;
 grant execute on function public.review_admin_application(uuid, text) to authenticated;
 
