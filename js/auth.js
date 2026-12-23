@@ -1,5 +1,5 @@
 import { SUPABASE_ANON_KEY, SUPABASE_URL } from "./supabase.env.js?v=2";
-import { t } from "./lang.js?v=15";
+import { t } from "./lang.js?v=16";
 
 const FULL_COLUMNS = "id, email, role, created_at, name, phone, address, tier, purchase_history";
 const CORE_COLUMNS = "id, email, role, created_at";
@@ -459,7 +459,7 @@ export async function approveOrder(id) {
   try {
     const supabase = await sdk();
     const approvedAt = new Date().toISOString();
-    const columns = "id, status, customer_id, name, phone, gmail, store, items, shipping, total, created_at, approved_at";
+    const columns = "id, status, customer_id, name, phone, gmail, store, items, shipping, total, created_at, approved_at, payment_status";
     let updated = await supabase
       .from("orders")
       .update({ status: "approved", approved_at: approvedAt })
@@ -487,60 +487,31 @@ export async function approveOrder(id) {
   }
 }
 
-export async function sendOrderConfirmation(id) {
-  if (!isConfigured()) return { ok: false, code: "unconfigured" };
-  if (!isStaff()) return { ok: false, code: "forbidden" };
-  try {
-    const supabase = await sdk();
-    const { data, error } = await supabase.functions.invoke("send-order-confirmation", {
-      body: { orderId: id },
-    });
-    if (error) {
-      let code = "mail";
-      try {
-        if (error.context && typeof error.context.json === "function") {
-          const body = await error.context.json();
-          if (body && body.code) code = body.code;
-        }
-      } catch {
-        code = "mail";
-      }
-      const raw = String(error.message || "");
-      if (/Failed to send a request|Failed to fetch|FunctionsFetchError|not found/i.test(raw)) code = "offline";
-      return { ok: false, code };
-    }
-    if (!data || data.ok !== true) return { ok: false, code: data?.code || "mail" };
-    return { ok: true };
-  } catch {
-    return { ok: false, code: "offline" };
-  }
-}
-
-export async function recordOrderNotice(id) {
+export async function markConfirmationSent(id) {
   if (!isConfigured()) return { ok: false, code: "unconfigured", message: t("沒有接上 Supabase。") };
   if (!isStaff()) {
-    return { ok: false, code: "forbidden", message: t("只有管理者可以寄完成通知。") };
+    return { ok: false, code: "forbidden", message: t("只有管理者可以把訂單放進訂單紀錄。") };
   }
   try {
     const supabase = await sdk();
-    const { data, error } = await supabase
-      .from("orders")
-      .update({ status: "recorded" })
-      .eq("id", id)
-      .eq("status", "approved")
-      .select("id, status")
-      .maybeSingle();
-    if (error) {
-      const raw = `${error.message || ""} ${error.details || ""}`;
-      if (/check constraint|orders_status|row-level security|schema cache/i.test(raw)) {
+    const result = await supabase.rpc("mark_confirmation_sent", { order_id: id });
+    if (result.error) {
+      const raw = `${result.error.message || ""} ${result.error.details || ""}`;
+      if (/not signed in|only staff/i.test(raw)) {
+        return { ok: false, code: "forbidden", message: t("只有管理者可以把訂單放進訂單紀錄。") };
+      }
+      if (/order is not approved|order not found/i.test(raw)) {
+        return { ok: false, code: "missing", message: t("沒有改成訂單紀錄。這筆訂單可能還沒核准。") };
+      }
+      if (/function|schema cache|could not find/i.test(raw)) {
         return { ok: false, code: "sql", message: t("訂單紀錄還沒建立。請先在 Supabase 執行 profiles.sql。") };
       }
-      return { ok: false, code: "auth", message: chineseAuthError(error) };
+      return { ok: false, code: "auth", message: chineseAuthError(result.error) };
     }
-    if (!data || data.status !== "recorded") {
-      return { ok: false, code: "sql", message: t("訂單紀錄還沒建立。請先在 Supabase 執行 profiles.sql。") };
+    if (!result.data || result.data.status !== "recorded") {
+      return { ok: false, code: "sql", message: t("沒有改成訂單紀錄。這筆訂單可能還沒核准。") };
     }
-    return { ok: true };
+    return { ok: true, order: result.data };
   } catch {
     return { ok: false, code: "auth", message: t("連不上 Supabase，沒有改成訂單紀錄。") };
   }

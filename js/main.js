@@ -7,8 +7,8 @@ import {
   productsIn,
 } from "./data.js?v=27";
 import * as store from "./store.js?v=2";
-import * as auth from "./auth.js?v=26";
-import { t, tx, setLang, lang, productCopy, productEnglishCopy, collectionCopy, shippingStory, bagLabel, pieceCount, shippingRemain } from "./lang.js?v=15";
+import * as auth from "./auth.js?v=27";
+import { t, tx, setLang, lang, productCopy, productEnglishCopy, collectionCopy, shippingStory, bagLabel, pieceCount, shippingRemain } from "./lang.js?v=16";
 import { translateText } from "./translate.js?v=1";
 import { currencies, convertTwd, currencyCode, fxState, onFx, setCurrency, startFx } from "./fx.js?v=2";
 import { analyze, presetRange, taipeiDay } from "./overview.js?v=2";
@@ -788,7 +788,7 @@ function renderCart() {
           ${summaryMoney(sums)}
           ${chargeSummary(sums)}
           <a class="btn btn-fill" href="/checkout/">Request order</a>
-          <p class="fine" style="margin-top:12px">${t("請填寫 Request an order。付款是匯款到工作室銀行帳戶。送出後訂單進到後台，管理者核准才成立，並寄訂單完成通知到你的 Gmail。這個頁面不會扣款，也不會寄信給賣家。")}</p>
+          <p class="fine" style="margin-top:12px">${t("請填寫 Request an order。付款是匯款到工作室銀行帳戶。送出後訂單進到後台，管理者核准才成立，並由工作室寄確認信到你的 Gmail。這個頁面不會扣款，也不會寄信給賣家。")}</p>
         </aside>
       </div>
     </div>
@@ -800,7 +800,7 @@ function renderOrderSent() {
     <div class="page">
       <div class="empty">
         <h1 class="page-title">${t("訂單已送出")}</h1>
-        <p>${t("這筆訂單在後台等管理者核准。沒有寄信給賣家。請先匯款到工作室帳戶，核准後才成立，並寄訂單完成通知到你的 Gmail。")}</p>
+        <p>${t("這筆訂單在後台等管理者核准。沒有寄信給賣家。請先匯款到工作室帳戶，核准後才成立，並由工作室寄確認信到你的 Gmail。")}</p>
         <a class="btn" href="/shop/">Back to the shop</a>
       </div>
     </div>
@@ -822,7 +822,7 @@ function paymentBlock() {
       <h2>${t("付款方式")}</h2>
       <p>${t("請匯款到工作室的銀行帳戶。這個頁面不會扣款。")}</p>
       ${list}
-      <p>${t("姓名、電話、Gmail 和 7-11 店名都要填。送出後訂單進到後台，不會寄信給賣家。管理者核准後，會寄訂單完成通知到這個 Gmail。")}</p>
+      <p>${t("姓名、電話、Gmail 和 7-11 店名都要填。送出後訂單進到後台，不會寄信給賣家。管理者核准後，會由工作室寄確認信到這個 Gmail。")}</p>
       <p>${t("請先匯款。管理者在後台核准後，這筆訂單才成立。")}</p>
     </section>
   `;
@@ -1353,7 +1353,7 @@ function renderAdmin(profile) {
       <h1 class="page-title">${t("核准訂單")}</h1>
       ${accountSwitch("admin")}
       ${configBanner()}
-      <p class="account-copy">${t("顧客註冊後就是顧客，不用驗證信箱，也不用核准帳號。管理者只核准訂單，也可以調整會員等級、修改存貨，以及上傳新商品。一般顧客沒有會員優惠。一般會員在社群分享商品後，下次免運。高級會員是買過三次的客人，作品 9 折，而且免運。")}${esc(site.email)}${t(" 註冊後就是管理者。不會寄信給賣家。核准訂單後會自動寄確認信給顧客，並放進訂單紀錄。")}</p>
+      <p class="account-copy">${t("顧客註冊後就是顧客，不用驗證信箱，也不用核准帳號。管理者只核准訂單，也可以調整會員等級、修改存貨，以及上傳新商品。一般顧客沒有會員優惠。一般會員在社群分享商品後，下次免運。高級會員是買過三次的客人，作品 9 折，而且免運。")}${esc(site.email)}${t(" 註冊後就是管理者。不會寄信給賣家。核准訂單後會打開 Gmail 確認信。寄出後再手動放進訂單紀錄。")}</p>
       <p class="fine">${t("現在沒有管理者登入，所以沒有訂單。")}</p>
     </div>`;
   }
@@ -1362,7 +1362,7 @@ function renderAdmin(profile) {
     <h1 class="page-title">${t("核准訂單")}</h1>
     ${studioNav("orders")}
     ${configBanner()}
-    <p class="account-copy">${t("顧客註冊後就是顧客，不用驗證信箱，也不用核准帳號。管理者只核准訂單。待核准的訂單列在下面，核准後才成立，並自動寄確認信到顧客的 Gmail，然後放進訂單紀錄。顧客名單裡可以直接改會員等級。下面也可以改存貨，或上傳一張照片加上新商品。不會寄信給賣家。")}</p>
+    <p class="account-copy">${t("顧客註冊後就是顧客，不用驗證信箱，也不用核准帳號。管理者只核准訂單。待核准的訂單列在下面，核准後才成立。接著打開 Gmail 寄確認信。確認已寄出後，再手動放進訂單紀錄。顧客名單裡可以直接改會員等級。下面也可以改存貨，或上傳一張照片加上新商品。不會寄信給賣家。")}</p>
     <p class="fine">${t("登入身分：")}${esc(profile.email || "")}${profile.role === "super_admin" ? t("，最高管理者。") : t("，管理者。")}</p>
     <p class="form-note fine" id="admin-note" role="status"></p>
     <div id="admin-lists"><p class="fine">${t("讀取中。")}</p></div>
@@ -1867,7 +1867,7 @@ function outfitEditor() {
 }
 
 function ordersTable(rows, mode) {
-  const actionHead = mode === "record" ? "" : `<th>${mode === "approve" ? t("核准") : t("通知")}</th>`;
+  const actionHead = mode === "record" ? "" : `<th>${mode === "approve" ? t("核准") : t("確認信")}</th>`;
   const head = `<tr><th>${t("時間")}</th><th>${t("姓名 / 電話")}</th><th>Gmail / 7-11</th><th>${t("作品")}</th><th>${t("合計")}</th>${actionHead}</tr>`;
   const body = rows.length
     ? rows.map((row) => `<tr>
@@ -1879,7 +1879,7 @@ function ordersTable(rows, mode) {
         ${mode === "approve"
           ? `<td><button class="btn" type="button" data-approve-order="${esc(row.id || "")}">${t("核准")}</button></td>`
           : mode === "notice"
-            ? `<td><button class="btn" type="button" data-send-notice="${esc(row.id || "")}">${t("再寄確認信")}</button></td>`
+            ? `<td><div class="stock-actions"><button class="btn" type="button" data-open-gmail="${esc(row.id || "")}">${t("開啟 Gmail 寄送確認信")}</button><button class="btn" type="button" data-archive-order="${esc(row.id || "")}">${t("已寄出，放入訂單紀錄")}</button></div></td>`
             : ""}
       </tr>`).join("")
     : `<tr><td colspan="${mode === "record" ? 5 : 6}">${t("沒有訂單")}</td></tr>`;
@@ -2059,6 +2059,7 @@ function activityLabel(action) {
     order_created: t("建立訂單"),
     payment_confirmed: t("確認匯款"),
     order_approved: t("核准訂單"),
+    confirmation_marked_sent: t("確認信已手動確認寄出"),
     order_completed: t("完成訂單"),
     role_updated: t("變更角色"),
     admin_application_submitted: t("送出管理者申請"),
@@ -2073,6 +2074,8 @@ function activityDetail(detail) {
   const parts = [];
   if (detail.before != null) parts.push(`${t("之前")} ${JSON.stringify(detail.before)}`);
   if (detail.after != null) parts.push(`${t("之後")} ${JSON.stringify(detail.after)}`);
+  if (detail.method === "gmail_manual") parts.push(t("Gmail 手動寄送"));
+  if (detail.api_verified === false) parts.push(t("管理者手動確認，不是 API 驗證"));
   if (detail.result) parts.push(`${t("結果")} ${detail.result}`);
   return parts.length ? parts.join(" · ") : "—";
 }
@@ -2229,18 +2232,107 @@ function orderItems(items) {
   return items.map((item) => `${item.name || t("作品")} × ${item.qty || 1}`).join(tx("、", ", "));
 }
 
-function confirmationNote(code) {
-  const notes = {
-    offline: t("確認信功能還沒接上。請在 Supabase 設定 RESEND_API_KEY，並部署 send-order-confirmation。"),
-    unconfigured: t("確認信功能還沒接上。請在 Supabase 設定 RESEND_API_KEY，並部署 send-order-confirmation。"),
-    from: t("寄件地址還沒設定。請在 Supabase 設定 RESEND_FROM，使用已在 Resend 驗證的寄件網域。"),
-    forbidden: t("只有管理者可以寄確認信。"),
-    "not-approved": t("這筆訂單還沒核准，沒有寄信。"),
-    missing: t("沒有這筆訂單，沒有寄信。"),
-    "no-address": t("顧客沒有 Gmail，沒有寄信。"),
-    resend: t("確認信沒有寄出。請確認 Resend 的寄件網域已經驗證。"),
-  };
-  return notes[code] || t("確認信沒有寄出。");
+function orderById(id) {
+  return adminOrders.find((row) => String(row.id) === String(id)) || null;
+}
+
+function splitStore(store) {
+  const text = String(store || "").trim();
+  const start = text.indexOf("（");
+  const end = text.lastIndexOf("）");
+  if (start > 0 && end > start) {
+    return { name: text.slice(0, start), address: text.slice(start + 1, end) };
+  }
+  return { name: text, address: "" };
+}
+
+function orderGoods(order) {
+  const items = Array.isArray(order?.items) ? order.items : [];
+  return items.reduce((sum, item) => sum + (Number(item.price) || 0), 0);
+}
+
+function buildOrderConfirmUrl(order) {
+  const items = Array.isArray(order?.items) ? order.items : [];
+  const goods = orderGoods(order);
+  const shipping = Number(order?.shipping) || 0;
+  const total = Number(order?.total) || 0;
+  const discount = Math.max(0, goods + shipping - total);
+  const store = splitStore(order?.store);
+  const paid = order?.payment_status === "confirmed" || order?.status === "approved" || order?.status === "recorded";
+  const name = String(order?.name || "").trim() || (lang === "en" ? "customer" : "顧客");
+  const itemLines = items.flatMap((item) => (
+    lang === "en"
+      ? [`Product Name: ${item.name || ""}`, `Quantity: ${Number(item.qty) || 0}`]
+      : [`作品：${item.name || ""}`, `數量：${Number(item.qty) || 0}`]
+  ));
+  const body = (lang === "en"
+    ? [
+        `Dear ${name},`,
+        "",
+        "Thank you for shopping with BiJulia.",
+        "",
+        "Your payment has been confirmed, and your order has been approved.",
+        "",
+        "Order Details",
+        `Customer Email: ${order?.gmail || ""}`,
+        `Customer Name: ${order?.name || ""}`,
+        `Order Number: ${order?.id || ""}`,
+        ...itemLines,
+        `Subtotal: ${ntd(goods)}`,
+        `Membership Discount: ${ntd(discount)}`,
+        `Shipping Fee: ${ntd(shipping)}`,
+        `Total Amount: ${ntd(total)}`,
+        `Payment Status: ${paid ? "Payment confirmed" : "Payment not confirmed"}`,
+        `7-ELEVEN Store Name: ${store.name}`,
+        `Store Address: ${store.address}`,
+        "",
+        "Your order will be prepared for pickup.",
+        "",
+        "Thank you for supporting BiJulia.",
+        "",
+        "BiJulia Studio",
+      ]
+    : [
+        `${name} 你好，`,
+        "",
+        "謝謝你在 BiJulia 選了一件作品。",
+        "",
+        "匯款已確認，這筆訂單已核准。",
+        "",
+        "訂單內容",
+        `顧客 Gmail：${order?.gmail || ""}`,
+        `顧客姓名：${order?.name || ""}`,
+        `訂單編號：${order?.id || ""}`,
+        ...itemLines,
+        `小計：${ntd(goods)}`,
+        `會員折扣：${ntd(discount)}`,
+        `運費：${ntd(shipping)}`,
+        `合計：${ntd(total)}`,
+        `匯款狀態：${paid ? "已確認匯款" : "尚未確認匯款"}`,
+        `7-ELEVEN 門市：${store.name}`,
+        `門市地址：${store.address}`,
+        "",
+        "作品會準備寄往你選的門市。",
+        "",
+        "謝謝你支持 BiJulia。",
+        "",
+        "BiJulia Studio",
+      ]).join("\n");
+  const query = new URLSearchParams({
+    view: "cm",
+    fs: "1",
+    to: String(order?.gmail || "").trim(),
+    su: lang === "en" ? "BiJulia — Your Order Has Been Confirmed!" : "BiJulia — 你的訂單已確認",
+    body,
+  });
+  return `https://mail.google.com/mail/?${query.toString()}`;
+}
+
+function openOrderGmail(order) {
+  const gmail = String(order?.gmail || "").trim();
+  if (!/@gmail\.com$/i.test(gmail)) return false;
+  window.open(buildOrderConfirmUrl(order), "_blank", "noopener");
+  return true;
 }
 
 async function approveOrderRow(button) {
@@ -2256,39 +2348,39 @@ async function approveOrderRow(button) {
     button.disabled = false;
     return;
   }
-  const mailed = await auth.sendOrderConfirmation(result.order.id);
-  if (!mailed.ok) {
-    if (note) note.textContent = `${t("訂單已核准，確認信沒有寄出。這筆訂單留在已核准，可以再寄。")} ${confirmationNote(mailed.code)}`;
-    await loadAdminLists();
-    return;
+  const opened = openOrderGmail(result.order);
+  if (note) {
+    note.textContent = opened
+      ? t("訂單已核准。Gmail 已打開。請寄出確認信後，再按「已寄出，放入訂單紀錄」。打開 Gmail 不代表已經寄出。")
+      : t("訂單已核准。這筆訂單留在已核准。請打開 Gmail 寄確認信，寄出後再放入訂單紀錄。");
   }
-  const recorded = await auth.recordOrderNotice(result.order.id);
-  if (!recorded.ok) {
-    if (note) note.textContent = t("確認信已寄出。訂單紀錄還沒建立。請先在 Supabase 執行 profiles.sql。不要再按，以免寄第二次。");
-    await loadAdminLists();
-    return;
-  }
-  if (note) note.textContent = t("訂單已核准。確認信已寄給顧客，這筆訂單已放進訂單紀錄。");
   await loadAdminLists();
 }
 
-async function sendOrderNotice(button) {
+function openApprovedGmail(button) {
   const note = document.getElementById("admin-note");
-  const id = button.dataset.sendNotice || "";
+  const order = orderById(button.dataset.openGmail);
+  if (!order || order.status !== "approved") {
+    if (note) note.textContent = t("這筆訂單還沒核准，沒有打開 Gmail。");
+    return;
+  }
+  if (!openOrderGmail(order)) {
+    if (note) note.textContent = t("顧客沒有 Gmail，沒有打開確認信。");
+    return;
+  }
+  if (note) note.textContent = t("Gmail 已打開。請按寄出。打開 Gmail 不代表已經寄出，訂單仍留在已核准。");
+}
+
+async function archiveApprovedOrder(button) {
+  const note = document.getElementById("admin-note");
   button.disabled = true;
-  const mailed = await auth.sendOrderConfirmation(id);
-  if (!mailed.ok) {
-    if (note) note.textContent = confirmationNote(mailed.code);
-    button.disabled = false;
-    return;
-  }
-  const recorded = await auth.recordOrderNotice(id);
+  const recorded = await auth.markConfirmationSent(button.dataset.archiveOrder);
   if (!recorded.ok) {
-    if (note) note.textContent = t("確認信已寄出。訂單紀錄還沒建立。請先在 Supabase 執行 profiles.sql。不要再按，以免寄第二次。");
+    if (note) note.textContent = recorded.message || t("沒有改成訂單紀錄。這筆訂單可能還沒核准。");
     button.disabled = false;
     return;
   }
-  if (note) note.textContent = t("確認信已寄給顧客。這筆訂單已放進訂單紀錄。");
+  if (note) note.textContent = t("已手動確認寄出。這筆訂單已放進訂單紀錄。這不是 API 驗證寄送成功。");
   await loadAdminLists();
 }
 
@@ -2807,10 +2899,16 @@ function onClick(event) {
     approveOrderRow(approveOrder);
     return;
   }
-  const noticeButton = event.target.closest("[data-send-notice]");
-  if (noticeButton) {
+  const gmailButton = event.target.closest("[data-open-gmail]");
+  if (gmailButton) {
     event.preventDefault();
-    sendOrderNotice(noticeButton);
+    openApprovedGmail(gmailButton);
+    return;
+  }
+  const archiveButton = event.target.closest("[data-archive-order]");
+  if (archiveButton) {
+    event.preventDefault();
+    archiveApprovedOrder(archiveButton);
     return;
   }
   const overviewButton = event.target.closest("[data-overview]");

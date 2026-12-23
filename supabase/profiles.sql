@@ -555,6 +555,60 @@ create policy orders_admin_record
   using (public.is_staff() and status = 'approved')
   with check (public.is_staff() and status = 'recorded');
 
+-- 管理者在 Gmail 手動寄出確認信後，再確認歸檔。
+-- 這不是 API 驗證寄送成功。只有 staff 可以呼叫。
+create or replace function public.mark_confirmation_sent(order_id uuid)
+returns public.orders
+language plpgsql
+security definer
+set search_path = public
+as $$
+declare
+  current_row public.orders;
+begin
+  if auth.uid() is null then
+    raise exception 'not signed in';
+  end if;
+  if not public.is_staff() then
+    raise exception 'only staff can archive orders';
+  end if;
+  select * into current_row
+  from public.orders
+  where id = order_id;
+  if current_row.id is null then
+    raise exception 'order not found';
+  end if;
+  if current_row.status is distinct from 'approved' then
+    raise exception 'order is not approved';
+  end if;
+  perform public.log_activity(
+    'confirmation_marked_sent',
+    'orders',
+    current_row.id::text,
+    jsonb_build_object(
+      'order_id', current_row.id::text,
+      'method', 'gmail_manual',
+      'api_verified', false,
+      'before', jsonb_build_object('status', current_row.status),
+      'after', jsonb_build_object('status', current_row.status),
+      'result', 'marked_sent_manually'
+    )
+  );
+  update public.orders
+    set status = 'recorded'
+    where id = order_id
+      and status = 'approved'
+    returning * into current_row;
+  if current_row.id is null or current_row.status is distinct from 'recorded' then
+    raise exception 'order was not archived';
+  end if;
+  return current_row;
+end;
+$$;
+
+revoke all on function public.mark_confirmation_sent(uuid) from public, anon;
+grant execute on function public.mark_confirmation_sent(uuid) to authenticated;
+
 -- 管理者改存貨、上傳新商品。訪客可以讀，不能改。
 create table if not exists public.catalog (
   slug text primary key,
