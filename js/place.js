@@ -29,7 +29,7 @@ export async function loadPlace(lang) {
   state = { status: "loading", lang: code, fetchedAt: "", place: null };
   emit();
   try {
-    const response = await fetch(`/api/place?lang=${encodeURIComponent(code)}`, {
+    const response = await fetch(`/api/place/?lang=${encodeURIComponent(code)}`, {
       method: "GET",
       headers: { Accept: "application/json" },
       cache: "no-store",

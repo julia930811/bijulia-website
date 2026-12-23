@@ -1746,6 +1746,29 @@ h1, h2, h3,
   color: var(--ink-soft);
 }
 .checkout-due { max-width: 440px; margin: 4px 0 22px; }
+.holiday-note {
+  max-width: 440px;
+  margin: -4px 0 20px;
+  padding: 12px 14px;
+  border: 1px solid #111;
+  background: #fff;
+}
+.holiday-kicker {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin: 0 0 8px;
+  font-size: 13px;
+  letter-spacing: 0.04em;
+}
+.holiday-icon { width: 14px; height: 14px; flex: none; }
+.holiday-days { margin: 8px 0; padding-left: 18px; }
+.holiday-days li { margin: 2px 0; font-size: 14px; }
+.holiday-note .fine { margin: 6px 0 0; }
+.holiday-meta { color: var(--ink-soft); }
+@media (max-width: 640px) {
+  .holiday-note { padding: 10px 12px; }
+}
 .account-table-wrap { overflow-x: auto; margin: 12px 0 28px; }
 .account-table {
   width: 100%;

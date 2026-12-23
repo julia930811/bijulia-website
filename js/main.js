@@ -8,11 +8,12 @@ import {
 } from "./data.js?v=27";
 import * as store from "./store.js?v=2";
 import * as auth from "./auth.js?v=32";
-import { t, tx, setLang, lang, productCopy, productEnglishCopy, collectionCopy, shippingStory, bagLabel, pieceCount, shippingRemain } from "./lang.js?v=20";
+import { t, tx, setLang, lang, productCopy, productEnglishCopy, collectionCopy, shippingStory, bagLabel, pieceCount, shippingRemain } from "./lang.js?v=22";
 import { translateText } from "./translate.js?v=1";
 import { currencies, convertTwd, currencyCode, fxState, onFx, setCurrency, startFx } from "./fx.js?v=2";
 import { analyze, presetRange, taipeiDay } from "./overview.js?v=4";
-import { loadPlace, onPlace, placeState } from "./place.js?v=1";
+import { loadPlace, onPlace, placeState } from "./place.js?v=2";
+import { calendarState, loadCalendar, onCalendar, taipeiDay as calendarToday, upcomingHoliday } from "./calendar.js?v=1";
 
 const page = document.body.dataset.page || "home";
 const slug = document.body.dataset.slug || new URLSearchParams(location.search).get("slug") || "";
@@ -949,6 +950,68 @@ function chooseStore(index) {
   paintStoreList();
 }
 
+const HOLIDAY_EN = {
+  "開國紀念日": "Founding Day",
+  "除夕": "Lunar New Year's Eve",
+  "春節": "Lunar New Year",
+  "和平紀念日": "Peace Memorial Day",
+  "兒童節": "Children's Day",
+  "清明節": "Tomb-Sweeping Day",
+  "勞動節": "Labor Day",
+  "端午節": "Dragon Boat Festival",
+  "中秋節": "Mid-Autumn Festival",
+  "孔子誕辰紀念日/教師節": "Teachers' Day",
+  "國慶日": "National Day",
+  "臺灣光復暨金門古寧頭大捷紀念日": "Retrocession Day",
+  "行憲紀念日": "Constitution Day",
+};
+
+function holidayLabel(day) {
+  if (day && day.name) return lang === "en" ? (HOLIDAY_EN[day.name] || day.name) : day.name;
+  return t("連續假期");
+}
+
+function holidayDate(iso) {
+  if (!iso) return "";
+  if (lang !== "en") {
+    const [year, month, day] = iso.split("-");
+    return `${year}年${Number(month)}月${Number(day)}日`;
+  }
+  return new Intl.DateTimeFormat("en-GB", {
+    timeZone: "Asia/Taipei",
+    day: "numeric",
+    month: "short",
+    year: "numeric",
+  }).format(new Date(`${iso}T00:00:00+08:00`));
+}
+
+function holidayNoticeHtml() {
+  const live = calendarState();
+  if (live.status !== "ready") return `<aside class="holiday-note" id="holiday-notice" hidden></aside>`;
+  const notice = upcomingHoliday(live.days, calendarToday());
+  if (!notice || !notice.holidays.length || !notice.shipFrom || !notice.shipTo) {
+    return `<aside class="holiday-note" id="holiday-notice" hidden></aside>`;
+  }
+  const lines = notice.holidays.map((day) => `<li>${esc(holidayLabel(day))} · ${esc(holidayDate(day.date))}</li>`).join("");
+  const ship = `${esc(holidayDate(notice.shipFrom))} ${t("至")} ${esc(holidayDate(notice.shipTo))}`;
+  const source = live.source ? t(live.source) : t("行政院人事行政總處 中華民國政府行政機關辦公日曆表");
+  const updated = live.fetchedAt ? placeStamp(live.fetchedAt) : "";
+  return `<aside class="holiday-note" id="holiday-notice">
+    <p class="holiday-kicker"><svg class="holiday-icon" viewBox="0 0 16 16" aria-hidden="true"><rect x="1.5" y="3" width="13" height="11.5" fill="none" stroke="currentColor" stroke-width="1"></rect><path d="M1.5 6.5h13M5 1.5v3M11 1.5v3" fill="none" stroke="currentColor" stroke-width="1"></path></svg>${esc(t("假日出貨提醒"))}</p>
+    <p class="fine">${esc(t("未來七天內有國定假日或連續假期。"))}</p>
+    <ul class="holiday-days">${lines}</ul>
+    <p class="fine">${esc(t("付款確認後 1–3 個工作日出貨。"))}</p>
+    <p class="fine">${esc(t("若今天確認付款，預計出貨日是"))} ${ship}.</p>
+    <p class="fine holiday-meta">${esc(t("資料來源"))}: ${esc(source)}${updated ? ` · ${esc(t("最後更新"))} ${esc(updated)}` : ""}</p>
+  </aside>`;
+}
+
+function paintHolidayNotice() {
+  const box = document.getElementById("holiday-notice");
+  if (!box) return;
+  box.outerHTML = holidayNoticeHtml();
+}
+
 function renderCheckout() {
   if (params().get("sent") === "1") return renderOrderSent();
   const items = store.getCart();
@@ -986,6 +1049,7 @@ function renderCheckout() {
             <p class="fine store-address"${sevenPick.address ? "" : " hidden"}>${esc(sevenPick.address)}</p>
             <input type="hidden" name="store" value="${esc(sevenPick.value)}">
           </label>
+          ${holidayNoticeHtml()}
           <button class="btn btn-fill" type="submit">${t("送出")}</button>
           <p class="form-note fine" id="request-note"></p>
       </form>
@@ -1061,7 +1125,7 @@ function consignmentPanel() {
   const hours = place && place.hours && place.hours.length ? place.hours : [t(site.consignmentHours)];
   const status = place ? placeStatusLabel(place.businessStatus) : "";
   const meta = live.status === "ready" && live.fetchedAt
-    ? `${t("最後更新")} ${placeStamp(live.fetchedAt)}`
+    ? `${t("資料來源：Google Places API")} · ${t("最後讀取時間")} ${placeStamp(live.fetchedAt)}`
     : live.status === "error"
       ? t("Google 地圖暫時讀不到，先顯示工作室記下的地址與時間。")
       : t("正在讀取 Google 地圖上的店家資料。");
@@ -2534,6 +2598,7 @@ function renderMain() {
   syncAccountLogin();
   if (page === "checkout") {
     loadSeven().then(() => paintStoreList()).catch(() => paintStoreList());
+    loadCalendar().then(() => paintHolidayNotice()).catch(() => paintHolidayNotice());
   }
   if (page === "account" && document.getElementById("account-auth")) setAuthMode(authPageMode());
   if (page === "about") loadPlace(lang);
@@ -3901,6 +3966,7 @@ function boot() {
   });
   startFx();
   onPlace(() => refreshConsignment());
+  onCalendar(() => paintHolidayNotice());
   document.body.insertAdjacentHTML("afterbegin", shell());
   renderMain();
   bindLooks();
