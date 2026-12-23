@@ -42,7 +42,7 @@ const en = {
   "總銷售額除以已核准訂單數。沒有訂單時是 NT$0。": "Total Sales divided by Approved Orders. NT$0 when there are no orders.",
   "仍在等待核准的訂單，依訂單建立日期篩選。": "Orders still waiting for approval, filtered by the date they were placed.",
   "分類銷售": "Sales by Category",
-  "比較各分類的銷售，看出賣得最多的一類。金額用下單時存下的價格，不含運費。": "Compare category sales and see which group sold the most. Amounts use the price saved on the order, excluding shipping.",
+  "每一種項鍊各一條，貼紙另外一條。金額用下單時存下的價格，不含運費。": "Each necklace has its own bar. Stickers stay on a separate bar. Amounts use the price saved on the order, excluding shipping.",
   "訂單狀態": "Order Status",
   "這個範圍裡待審核、已核准、訂單紀錄的數量和比例。": "The count and share of pending, approved, and filed orders in this range.",
   "銷售趨勢": "Sales Trend",

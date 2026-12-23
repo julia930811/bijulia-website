@@ -7,11 +7,11 @@ import {
   productsIn,
 } from "./data.js?v=27";
 import * as store from "./store.js?v=2";
-import * as auth from "./auth.js?v=29";
-import { t, tx, setLang, lang, productCopy, productEnglishCopy, collectionCopy, shippingStory, bagLabel, pieceCount, shippingRemain } from "./lang.js?v=17";
+import * as auth from "./auth.js?v=30";
+import { t, tx, setLang, lang, productCopy, productEnglishCopy, collectionCopy, shippingStory, bagLabel, pieceCount, shippingRemain } from "./lang.js?v=18";
 import { translateText } from "./translate.js?v=1";
 import { currencies, convertTwd, currencyCode, fxState, onFx, setCurrency, startFx } from "./fx.js?v=2";
-import { analyze, presetRange, taipeiDay } from "./overview.js?v=2";
+import { analyze, presetRange, taipeiDay } from "./overview.js?v=3";
 
 const page = document.body.dataset.page || "home";
 const slug = document.body.dataset.slug || new URLSearchParams(location.search).get("slug") || "";
@@ -1388,11 +1388,11 @@ function syncOverviewRange() {
   overviewState.end = range.end;
 }
 
-function categoryName(key) {
-  if (key === "necklace") return t("項鍊分類");
-  if (key === "sticker") return t("貼紙分類");
-  if (key === "uncategorized") return t("未分類");
-  return key;
+function pieceLabel(row) {
+  const product = row && row.slug ? products.find((item) => item.slug === row.slug) : null;
+  if (product) return productCopy(product).name;
+  if (row && row.name) return row.name;
+  return t("未分類");
 }
 
 function statusName(key) {
@@ -1407,26 +1407,12 @@ function chartEmpty(message) {
 
 function barChart(rows) {
   if (!rows.length || rows.every((row) => !row.amount)) return chartEmpty(t("這個範圍沒有已核准的銷售。"));
-  const width = 640;
-  const height = 280;
-  const pad = { l: 64, r: 12, t: 16, b: 52 };
   const max = Math.max(...rows.map((row) => row.amount), 1);
-  const innerW = width - pad.l - pad.r;
-  const innerH = height - pad.t - pad.b;
-  const gap = 18;
-  const barW = (innerW - gap * (rows.length - 1)) / rows.length;
-  const guides = [0, 0.5, 1].map((part) => {
-    const y = pad.t + innerH - part * innerH;
-    return `<line x1="${pad.l}" y1="${y}" x2="${width - pad.r}" y2="${y}" stroke="#e6e6e6"></line><text x="${pad.l - 8}" y="${y + 4}" text-anchor="end" font-size="11" fill="#777">${Math.round(max * part).toLocaleString("en-US")}</text>`;
-  }).join("");
-  const bars = rows.map((row, index) => {
-    const h = Math.max(0, (row.amount / max) * innerH);
-    const x = pad.l + index * (barW + gap);
-    const y = pad.t + innerH - h;
-    const label = categoryName(row.category);
-    return `<g><title>${esc(label)} ${esc(ntd(row.amount))}</title><rect x="${x.toFixed(1)}" y="${y.toFixed(1)}" width="${barW.toFixed(1)}" height="${h.toFixed(1)}" fill="#111"></rect><text x="${(x + barW / 2).toFixed(1)}" y="${height - 20}" text-anchor="middle" font-size="12" fill="#111">${esc(label)}</text></g>`;
-  }).join("");
-  return `<svg class="chart" viewBox="0 0 ${width} ${height}" role="img">${guides}${bars}</svg>`;
+  return `<ul class="bar-list">${rows.map((row) => {
+    const label = pieceLabel(row);
+    const width = Math.max(0, (row.amount / max) * 100);
+    return `<li><span class="bar-name">${esc(label)}</span><span class="bar-track" aria-hidden="true"><i style="width:${width.toFixed(1)}%"></i></span><span class="bar-amount">${esc(ntd(row.amount))}</span><span class="sr-only">${esc(label)} ${esc(ntd(row.amount))}</span></li>`;
+  }).join("")}</ul>`;
 }
 
 function pieChart(slices) {
@@ -1528,9 +1514,6 @@ function overviewBody(report) {
   const skipped = report.skipped
     ? `<p class="fine">${esc(tx(`${report.skipped} 筆已核准訂單沒有核准時間，所以沒有算進銷售。`, `${report.skipped} approved orders have no approval time, so they are not included in sales.`))}</p>`
     : "";
-  const categoryNote = report.usedCurrentCategory
-    ? `<p class="fine">${t("較早的訂單沒有存分類。那些品項暫時用作品現在的分類。")}</p>`
-    : "";
   const alerts = stockAlerts();
   if (report.waiting) {
     alerts.unshift(`<a href="/account/?view=admin">${esc(tx(`${report.waiting} 筆訂單等待核准。`, `${report.waiting} ${report.waiting === 1 ? "order is" : "orders are"} waiting for approval.`))}</a>`);
@@ -1547,7 +1530,7 @@ function overviewBody(report) {
     <div class="kpi-grid">
       ${kpis.map(([label, value, note]) => `<article class="kpi"><span>${esc(label)}</span><strong title="${esc(note)}">${esc(value)}</strong><p class="fine">${esc(note)}</p></article>`).join("")}
     </div>
-    <section class="chart-block"><h2>${t("分類銷售")}</h2><p class="fine">${t("比較各分類的銷售，看出賣得最多的一類。金額用下單時存下的價格，不含運費。")}</p>${categoryNote}${barChart(report.categories)}</section>
+    <section class="chart-block"><h2>${t("分類銷售")}</h2><p class="fine">${t("每一種項鍊各一條，貼紙另外一條。金額用下單時存下的價格，不含運費。")}</p>${barChart(report.categories)}</section>
     <section class="chart-block"><h2>${t("訂單狀態")}</h2><p class="fine">${t("依訂單建立日，看這個範圍裡待審核、已核准、訂單紀錄的數量和比例。")}</p>${pieChart(report.statusSlices)}</section>
     <section class="chart-block"><h2>${t("銷售趨勢")}</h2><p class="fine">${trendNote}</p>${lineChart(report.trend)}</section>
     <section class="chart-block"><h2>${t("需要處理")}</h2><p class="fine">${t("現在工作室要處理的事，不受上面的日期限制。")}</p>${alertHtml}</section>

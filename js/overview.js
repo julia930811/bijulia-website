@@ -81,12 +81,19 @@ function lineAmount(item) {
   return Number.isFinite(amount) ? amount : 0;
 }
 
-function categoryOf(item, products) {
-  const saved = item && item.category ? String(item.category) : "";
-  if (saved) return { category: saved, current: false };
-  const product = products.find((row) => row.slug === item.slug);
-  if (product && product.category) return { category: String(product.category), current: true };
-  return { category: "uncategorized", current: false };
+function pieceKey(item) {
+  const slug = item && item.slug ? String(item.slug).trim() : "";
+  if (slug) return slug;
+  const name = item && item.name ? String(item.name).trim() : "";
+  return name || "uncategorized";
+}
+
+function pieceName(item, products) {
+  const slug = item && item.slug ? String(item.slug).trim() : "";
+  const product = slug ? products.find((row) => row.slug === slug) : null;
+  if (product && product.name) return String(product.name);
+  if (item && item.name) return String(item.name);
+  return slug || "uncategorized";
 }
 
 function approved(order) {
@@ -110,11 +117,15 @@ export function analyze(orders, range, products) {
   });
   let sales = 0;
   let units = 0;
-  const byCategory = new Map();
+  const byPiece = new Map();
   list.forEach((product) => {
-    if (product.category) byCategory.set(String(product.category), 0);
+    if (!product || !product.slug) return;
+    byPiece.set(String(product.slug), {
+      slug: String(product.slug),
+      name: String(product.name || product.slug),
+      amount: 0,
+    });
   });
-  let usedCurrentCategory = false;
   const byDay = new Map();
   salesOrders.forEach((order) => {
     const day = taipeiDay(order.approved_at);
@@ -124,19 +135,24 @@ export function analyze(orders, range, products) {
       const qty = Number(item && item.qty);
       sales += amount;
       if (Number.isFinite(qty) && qty > 0) units += qty;
-      const found = categoryOf(item, list);
-      if (found.current) usedCurrentCategory = true;
-      byCategory.set(found.category, (byCategory.get(found.category) || 0) + amount);
+      const key = pieceKey(item);
+      const row = byPiece.get(key) || {
+        slug: item && item.slug ? String(item.slug) : "",
+        name: pieceName(item, list),
+        amount: 0,
+      };
+      row.amount += amount;
+      if (!row.name) row.name = pieceName(item, list);
+      byPiece.set(key, row);
       byDay.set(day, (byDay.get(day) || 0) + amount);
     });
   });
   const approvedCount = salesOrders.length;
   const average = approvedCount ? Math.round(sales / approvedCount) : 0;
   const pendingCount = rows.filter((order) => order.status === "pending" && within(order.created_at, start, end)).length;
-  const categories = [...byCategory.entries()]
-    .map(([category, amount]) => ({ category, amount }))
-    .filter((row) => row.category !== "uncategorized" || row.amount > 0)
-    .sort((a, b) => b.amount - a.amount || a.category.localeCompare(b.category));
+  const categories = [...byPiece.values()]
+    .filter((row) => row.slug || row.amount > 0)
+    .sort((a, b) => b.amount - a.amount || a.name.localeCompare(b.name));
   const statusSlices = ["pending", "approved", "recorded"].map((key) => ({
     key,
     count: rows.filter((order) => order.status === key && within(order.created_at, start, end)).length,
@@ -159,7 +175,6 @@ export function analyze(orders, range, products) {
     average,
     pendingCount,
     skipped,
-    usedCurrentCategory,
     categories,
     statusSlices,
     trend,
