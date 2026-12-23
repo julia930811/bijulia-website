@@ -1,5 +1,5 @@
 import { SUPABASE_ANON_KEY, SUPABASE_URL } from "./supabase.env.js?v=2";
-import { t } from "./lang.js?v=18";
+import { t } from "./lang.js?v=20";
 
 const FULL_COLUMNS = "id, email, role, created_at, name, phone, address, tier, purchase_history";
 const CORE_COLUMNS = "id, email, role, created_at";
@@ -381,11 +381,24 @@ export async function listDashboardOrders() {
   if (!isStaff()) return { ok: false, code: "forbidden", rows: [] };
   try {
     const supabase = await sdk();
-    const columns = "id, created_at, approved_at, status, payment_status, items, shipping, total";
+    const columns = "id, customer_id, created_at, approved_at, status, payment_status, items, shipping, total";
     let result = await supabase.from("orders").select(columns).order("created_at", { ascending: false });
-    if (result.error && /payment_status|approved_at|schema cache|column/i.test(`${result.error.message || ""} ${result.error.details || ""}`)) {
-      result = await supabase.from("orders").select("id, created_at, approved_at, status, items, shipping, total").order("created_at", { ascending: false });
+    if (result.error && /payment_status|approved_at|customer_id|schema cache|column/i.test(`${result.error.message || ""} ${result.error.details || ""}`)) {
+      result = await supabase.from("orders").select("id, customer_id, created_at, approved_at, status, items, shipping, total").order("created_at", { ascending: false });
     }
+    if (result.error) return { ok: false, code: "auth", message: chineseAuthError(result.error), rows: [] };
+    return { ok: true, rows: result.data || [] };
+  } catch {
+    return { ok: false, code: "auth", rows: [] };
+  }
+}
+
+export async function listDashboardProfiles() {
+  if (!isConfigured()) return { ok: false, code: "unconfigured", rows: [] };
+  if (!isStaff()) return { ok: false, code: "forbidden", rows: [] };
+  try {
+    const supabase = await sdk();
+    const result = await supabase.from("profiles").select("id, role, tier");
     if (result.error) return { ok: false, code: "auth", message: chineseAuthError(result.error), rows: [] };
     return { ok: true, rows: result.data || [] };
   } catch {

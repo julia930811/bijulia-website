@@ -100,7 +100,45 @@ function approved(order) {
   return order.status === "approved" || order.status === "recorded";
 }
 
-export function analyze(orders, range, products) {
+function paid(order) {
+  if (order.payment_status === "confirmed") return true;
+  return !order.payment_status && approved(order);
+}
+
+function paidAt(order) {
+  return order.approved_at || order.created_at;
+}
+
+const MEMBERSHIP_TIERS = [
+  { key: "customer", tier: "一般顧客" },
+  { key: "member", tier: "一般會員" },
+  { key: "premium", tier: "高級" },
+];
+
+function membershipSlices(orders, profiles, start, end) {
+  const people = new Map();
+  (Array.isArray(profiles) ? profiles : []).forEach((profile) => {
+    if (profile && profile.id) people.set(profile.id, profile);
+  });
+  const seen = new Set();
+  const counts = { 一般顧客: 0, 一般會員: 0, 高級: 0 };
+  orders.forEach((order) => {
+    if (!paid(order) || !order.customer_id || seen.has(order.customer_id)) return;
+    if (!within(paidAt(order), start, end)) return;
+    const profile = people.get(order.customer_id);
+    if (!profile || profile.role !== "customer") return;
+    if (!Object.prototype.hasOwnProperty.call(counts, profile.tier)) return;
+    seen.add(order.customer_id);
+    counts[profile.tier] += 1;
+  });
+  return MEMBERSHIP_TIERS.map((row) => ({
+    key: row.key,
+    tier: row.tier,
+    count: counts[row.tier],
+  }));
+}
+
+export function analyze(orders, range, products, profiles) {
   const rows = Array.isArray(orders) ? orders : [];
   const list = Array.isArray(products) ? products : [];
   const start = range.start || "";
@@ -153,10 +191,7 @@ export function analyze(orders, range, products) {
   const categories = [...byPiece.values()]
     .filter((row) => row.slug || row.amount > 0)
     .sort((a, b) => b.amount - a.amount || a.name.localeCompare(b.name));
-  const statusSlices = ["pending", "approved", "recorded"].map((key) => ({
-    key,
-    count: rows.filter((order) => order.status === key && within(order.created_at, start, end)).length,
-  }));
+  const membership = membershipSlices(rows, profiles, start, end);
   let trendStart = start;
   let trendEnd = end;
   if (!trendStart || !trendEnd) {
@@ -176,7 +211,7 @@ export function analyze(orders, range, products) {
     pendingCount,
     skipped,
     categories,
-    statusSlices,
+    membership,
     trend,
     trendMode,
     waiting,

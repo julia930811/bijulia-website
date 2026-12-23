@@ -7,11 +7,12 @@ import {
   productsIn,
 } from "./data.js?v=27";
 import * as store from "./store.js?v=2";
-import * as auth from "./auth.js?v=30";
-import { t, tx, setLang, lang, productCopy, productEnglishCopy, collectionCopy, shippingStory, bagLabel, pieceCount, shippingRemain } from "./lang.js?v=18";
+import * as auth from "./auth.js?v=32";
+import { t, tx, setLang, lang, productCopy, productEnglishCopy, collectionCopy, shippingStory, bagLabel, pieceCount, shippingRemain } from "./lang.js?v=20";
 import { translateText } from "./translate.js?v=1";
 import { currencies, convertTwd, currencyCode, fxState, onFx, setCurrency, startFx } from "./fx.js?v=2";
-import { analyze, presetRange, taipeiDay } from "./overview.js?v=3";
+import { analyze, presetRange, taipeiDay } from "./overview.js?v=4";
+import { loadPlace, onPlace, placeState } from "./place.js?v=1";
 
 const page = document.body.dataset.page || "home";
 const slug = document.body.dataset.slug || new URLSearchParams(location.search).get("slug") || "";
@@ -1038,16 +1039,52 @@ function igGrid(items) {
   `).join("")}</div>`;
 }
 
+function placeStatusLabel(status) {
+  if (status === "OPERATIONAL") return t("營業中");
+  if (status === "CLOSED_TEMPORARILY") return t("暫停營業");
+  if (status === "CLOSED_PERMANENTLY") return t("已結束營業");
+  return "";
+}
+
+function placeStamp(value) {
+  const time = Date.parse(value);
+  if (!Number.isFinite(time)) return "";
+  return taipeiStamp(time);
+}
+
 function consignmentPanel() {
+  const live = placeState();
+  const place = live.status === "ready" ? live.place : null;
+  const name = place && place.name ? place.name : "Sugar Needle";
+  const address = place && place.address ? place.address : t(site.consignmentAddress);
+  const maps = place && place.mapsUrl ? place.mapsUrl : site.consignmentMap;
+  const hours = place && place.hours && place.hours.length ? place.hours : [t(site.consignmentHours)];
+  const status = place ? placeStatusLabel(place.businessStatus) : "";
+  const meta = live.status === "ready" && live.fetchedAt
+    ? `${t("最後更新")} ${placeStamp(live.fetchedAt)}`
+    : live.status === "error"
+      ? t("Google 地圖暫時讀不到，先顯示工作室記下的地址與時間。")
+      : t("正在讀取 Google 地圖上的店家資料。");
   return `
-    <p class="lede">Consignment at <a class="linkish" href="${site.consignment}" target="_blank" rel="noopener noreferrer">Sugar Needle</a>, ${esc(site.consignmentHandle)}.</p>
-    <p class="consign-address"><a class="linkish" href="${site.consignmentMap}" target="_blank" rel="noopener noreferrer">${esc(t(site.consignmentAddress))}</a></p>
-    <p class="fine">${esc(t(site.consignmentHours))}</p>
+    <p class="lede">Consignment at <a class="linkish" href="${site.consignment}" target="_blank" rel="noopener noreferrer">${esc(name)}</a>, ${esc(site.consignmentHandle)}.</p>
+    <p class="consign-address"><a class="linkish" href="${esc(maps)}" target="_blank" rel="noopener noreferrer">${esc(address)}</a></p>
+    <div class="consign-hours">${hours.map((line) => `<p class="fine">${esc(line)}</p>`).join("")}</div>
+    ${status ? `<p class="fine">${esc(status)}</p>` : ""}
+    <p class="fine consign-meta" role="status">${esc(meta)}</p>
+    ${place ? `<p class="gmp-attribution" translate="no">Google Maps</p>` : ""}
     <div class="consign-map">
       <iframe title="Sugar Needle" loading="lazy" referrerpolicy="no-referrer-when-downgrade" src="https://maps.google.com/maps?q=${encodeURIComponent(site.consignmentAddress)}&z=17&output=embed"></iframe>
     </div>
     ${igGrid(site.consignmentPosts || [])}
   `;
+}
+
+function refreshConsignment() {
+  if (page !== "about") return;
+  const section = document.getElementById("consignment");
+  if (!section) return;
+  const title = section.querySelector(".page-title");
+  section.innerHTML = `${title ? title.outerHTML : ""}${consignmentPanel()}`;
 }
 
 function instagramPanel() {
@@ -1379,7 +1416,7 @@ function studioNav(current) {
   </nav>`;
 }
 
-const overviewState = { preset: "month", start: "", end: "", error: "", loadedAt: 0, rows: [] };
+const overviewState = { preset: "month", start: "", end: "", error: "", loadedAt: 0, rows: [], profiles: [] };
 
 function syncOverviewRange() {
   if (overviewState.preset === "custom") return;
@@ -1395,10 +1432,16 @@ function pieceLabel(row) {
   return t("未分類");
 }
 
-function statusName(key) {
-  if (key === "pending") return t("待審核");
-  if (key === "recorded") return t("訂單紀錄");
-  return t("已核准");
+function membershipName(key) {
+  if (key === "member") return tx("一般會員", "Member");
+  if (key === "premium") return tx("高級", "Premium");
+  return tx("一般顧客", "Customer");
+}
+
+function membershipShare(count, total) {
+  if (!total) return "0%";
+  const value = (count / total) * 100;
+  return `${Number.isInteger(value) ? value : value.toFixed(1)}%`;
 }
 
 function chartEmpty(message) {
@@ -1416,24 +1459,26 @@ function barChart(rows) {
 }
 
 function pieChart(slices) {
-  const total = slices.reduce((sum, slice) => sum + slice.count, 0);
-  if (!total) return chartEmpty(t("這個範圍沒有訂單。"));
-  const colors = { pending: "#111111", approved: "#7a7a7a", recorded: "#d4d4d4" };
+  const rows = Array.isArray(slices) ? slices : [];
+  const total = rows.reduce((sum, slice) => sum + slice.count, 0);
+  if (!total) return chartEmpty(t("沒有資料。"));
+  const colors = { customer: "#d4d4d4", member: "#7a7a7a", premium: "#111111" };
   let angle = -Math.PI / 2;
-  const paths = slices.map((slice) => {
+  const paths = rows.map((slice) => {
     if (!slice.count) return "";
     const portion = slice.count / total;
+    const label = `${membershipName(slice.key)} ${slice.count} (${membershipShare(slice.count, total)})`;
     if (portion >= 0.999) {
-      return `<circle cx="110" cy="110" r="88" fill="${colors[slice.key]}"><title>${esc(statusName(slice.key))} ${slice.count} (100%)</title></circle>`;
+      return `<circle cx="110" cy="110" r="88" fill="${colors[slice.key]}"><title>${esc(label)}</title></circle>`;
     }
     const next = angle + portion * Math.PI * 2;
     const arc = (value) => `${(110 + 88 * Math.cos(value)).toFixed(2)} ${(110 + 88 * Math.sin(value)).toFixed(2)}`;
     const d = `M 110 110 L ${arc(angle)} A 88 88 0 ${portion > 0.5 ? 1 : 0} 1 ${arc(next)} Z`;
-    const path = `<path d="${d}" fill="${colors[slice.key]}"><title>${esc(statusName(slice.key))} ${slice.count} (${Math.round(portion * 100)}%)</title></path>`;
+    const path = `<path d="${d}" fill="${colors[slice.key]}"><title>${esc(label)}</title></path>`;
     angle = next;
     return path;
   }).join("");
-  const legend = slices.map((slice) => `<li><i style="background:${colors[slice.key]}"></i>${esc(statusName(slice.key))} ${slice.count}</li>`).join("");
+  const legend = rows.map((slice) => `<li><i style="background:${colors[slice.key]}"></i>${esc(membershipName(slice.key))} ${slice.count} · ${esc(membershipShare(slice.count, total))}</li>`).join("");
   return `<div class="pie-wrap"><svg class="chart pie" viewBox="0 0 220 220" role="img">${paths}</svg><ul class="chart-legend">${legend}</ul></div>`;
 }
 
@@ -1531,7 +1576,7 @@ function overviewBody(report) {
       ${kpis.map(([label, value, note]) => `<article class="kpi"><span>${esc(label)}</span><strong title="${esc(note)}">${esc(value)}</strong><p class="fine">${esc(note)}</p></article>`).join("")}
     </div>
     <section class="chart-block"><h2>${t("分類銷售")}</h2><p class="fine">${t("每一種項鍊各一條，貼紙另外一條。金額用下單時存下的價格，不含運費。")}</p>${barChart(report.categories)}</section>
-    <section class="chart-block"><h2>${t("訂單狀態")}</h2><p class="fine">${t("依訂單建立日，看這個範圍裡待審核、已核准、訂單紀錄的數量和比例。")}</p>${pieChart(report.statusSlices)}</section>
+    <section class="chart-block"><h2>${t("顧客會員等級分布")}</h2><p class="fine">${t("所選期間內有已確認付款訂單的顧客，依目前會員等級計算。同一位顧客只算一次。")}</p>${pieChart(report.membership)}</section>
     <section class="chart-block"><h2>${t("銷售趨勢")}</h2><p class="fine">${trendNote}</p>${lineChart(report.trend)}</section>
     <section class="chart-block"><h2>${t("需要處理")}</h2><p class="fine">${t("現在工作室要處理的事，不受上面的日期限制。")}</p>${alertHtml}</section>
     <p class="fine overview-updated">${t("最後更新")} ${esc(updated)}</p>`;
@@ -1575,7 +1620,7 @@ async function loadOverview() {
   const box = document.getElementById("overview-body");
   if (!box) return;
   const token = ++overviewLoad;
-  const orders = await auth.listDashboardOrders();
+  const [orders, profiles] = await Promise.all([auth.listDashboardOrders(), auth.listDashboardProfiles()]);
   if (token !== overviewLoad) return;
   const current = document.getElementById("overview-body");
   if (!current) return;
@@ -1583,7 +1628,12 @@ async function loadOverview() {
     current.innerHTML = `<p class="fine">${esc(orders.message || t("讀不到訂單。"))}</p>`;
     return;
   }
+  if (!profiles.ok) {
+    current.innerHTML = `<p class="fine">${esc(profiles.message || t("讀不到會員資料。"))}</p>`;
+    return;
+  }
   overviewState.rows = orders.rows;
+  overviewState.profiles = profiles.rows;
   overviewState.loadedAt = Date.now();
   paintOverview();
 }
@@ -1591,7 +1641,7 @@ async function loadOverview() {
 function paintOverview() {
   const box = document.getElementById("overview-body");
   if (!box) return;
-  const report = analyze(overviewState.rows, overviewState, products);
+  const report = analyze(overviewState.rows, overviewState, products, overviewState.profiles);
   box.innerHTML = overviewBody(report);
 }
 
@@ -2486,6 +2536,7 @@ function renderMain() {
     loadSeven().then(() => paintStoreList()).catch(() => paintStoreList());
   }
   if (page === "account" && document.getElementById("account-auth")) setAuthMode(authPageMode());
+  if (page === "about") loadPlace(lang);
 }
 
 function drawerHtml() {
@@ -3648,6 +3699,12 @@ function onChange(event) {
     setCurrency(event.target.value);
     return;
   }
+  if (event.target.id === "overview-start" || event.target.id === "overview-end") {
+    const start = document.getElementById("overview-start")?.value || "";
+    const end = document.getElementById("overview-end")?.value || "";
+    applyOverviewDates(start, end, "custom");
+    return;
+  }
   if (!event.target.matches("[data-sort]")) return;
   const url = new URL(location.href);
   const value = event.target.value;
@@ -3843,6 +3900,7 @@ function boot() {
     bindColorSwipes();
   });
   startFx();
+  onPlace(() => refreshConsignment());
   document.body.insertAdjacentHTML("afterbegin", shell());
   renderMain();
   bindLooks();

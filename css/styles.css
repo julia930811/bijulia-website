@@ -990,6 +990,18 @@ h1, h2, h3, p { margin: 0; }
   border: 1px solid var(--line);
 }
 .consign-map iframe { width: 100%; height: 100%; border: 0; }
+.consign-hours { margin: 0; }
+.consign-meta { margin-top: 8px; }
+.gmp-attribution {
+  margin: 10px 0 0;
+  font-family: Roboto, Sans-Serif;
+  font-style: normal;
+  font-weight: 400;
+  font-size: 12px;
+  letter-spacing: normal;
+  white-space: nowrap;
+  color: #5e5e5e;
+}
 .ig-profile { max-width: 720px; }
 .care-block .ig-profile { margin-top: 22px; }
 .ig-head { display: flex; align-items: center; gap: 22px; margin-bottom: 22px; }
@@ -1859,6 +1871,7 @@ h1, h2, h3,
 }
 .pie-wrap { display: flex; flex-wrap: wrap; align-items: center; gap: 12px 28px; max-width: 520px; }
 .chart.pie { width: 220px; }
+.chart.pie circle, .chart.pie path { cursor: default; }
 .chart-legend { list-style: none; padding: 0; margin: 0; }
 .chart-legend li { margin: 6px 0; font-size: 14px; }
 .chart-legend i { display: inline-block; width: 10px; height: 10px; margin-right: 8px; }
