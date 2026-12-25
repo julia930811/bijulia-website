@@ -1,6 +1,6 @@
 const RATES_KEY = "bijulia-fx-er";
 const CODE_KEY = "bijulia-currency";
-const REFRESH_MS = 60 * 60 * 1000;
+const REFRESH_MS = 24 * 60 * 60 * 1000;
 const CODES = ["USD", "EUR", "JPY", "HKD", "CNY", "GBP", "SGD", "AUD", "KRW"];
 const SOURCE = "https://open.er-api.com/v6/latest/TWD";
 
@@ -108,6 +108,14 @@ async function fetchRates() {
   return response.json();
 }
 
+function hasRates() {
+  return Boolean(state.rates && state.rates.USD);
+}
+
+function cacheAge() {
+  return state.fetchedAt ? Date.now() - state.fetchedAt : Infinity;
+}
+
 async function run() {
   state = { ...state, status: "loading" };
   emit();
@@ -125,7 +133,7 @@ async function run() {
     };
     save();
   } catch (error) {
-    state = { ...state, status: "error" };
+    state = { ...state, status: hasRates() ? "stale" : "error" };
   }
   emit();
 }
@@ -138,17 +146,15 @@ export function refreshRates() {
   return pending;
 }
 
-function arm(wait) {
-  setTimeout(() => {
-    refreshRates().finally(() => arm(REFRESH_MS));
-  }, wait);
-}
-
-export function startFx() {
+export function startFx(page) {
   if (started) return;
   started = true;
   restore();
-  const age = state.fetchedAt ? Date.now() - state.fetchedAt : Infinity;
-  if (age >= REFRESH_MS) refreshRates().finally(() => arm(REFRESH_MS));
-  else arm(REFRESH_MS - age);
+  emit();
+  if (page !== "shop") {
+    if (!hasRates()) state = { ...state, status: "idle" };
+    emit();
+    return;
+  }
+  if (!hasRates() || cacheAge() >= REFRESH_MS) refreshRates();
 }

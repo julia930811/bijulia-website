@@ -96,12 +96,14 @@ module.exports = async function handler(req, res) {
       return;
     }
     const days = [];
+    const sourceTimes = [];
     for (const year of years) {
       const file = pickCsv(distributions, rocYear(year));
       if (!file) {
         send(res, 502, { ok: false, error: "missing-year", year });
         return;
       }
+      if (file.resourceQualityCheckTime) sourceTimes.push(String(file.resourceQualityCheckTime));
       const rows = await readCsv(file.resourceDownloadUrl, file.resourceCharacterEncoding);
       if (rows.length < 360) {
         send(res, 502, { ok: false, error: "incomplete", year });
@@ -116,9 +118,11 @@ module.exports = async function handler(req, res) {
       send(res, 502, { ok: false, error: "empty" });
       return;
     }
+    sourceTimes.sort();
     send(res, 200, {
       ok: true,
       fetchedAt: new Date().toISOString(),
+      sourceUpdatedAt: sourceTimes[sourceTimes.length - 1] || dataset.result.modifiedDate || "",
       source: SOURCE,
       sourceUrl: SOURCE_URL,
       start,

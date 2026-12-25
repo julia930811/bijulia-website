@@ -7,13 +7,13 @@ import {
   productsIn,
 } from "./data.js?v=27";
 import * as store from "./store.js?v=2";
-import * as auth from "./auth.js?v=32";
-import { t, tx, setLang, lang, productCopy, productEnglishCopy, collectionCopy, shippingStory, bagLabel, pieceCount, shippingRemain } from "./lang.js?v=22";
+import * as auth from "./auth.js?v=33";
+import { t, tx, setLang, lang, productCopy, productEnglishCopy, collectionCopy, shippingStory, bagLabel, pieceCount, shippingRemain } from "./lang.js?v=23";
 import { translateText } from "./translate.js?v=1";
-import { currencies, convertTwd, currencyCode, fxState, onFx, setCurrency, startFx } from "./fx.js?v=2";
+import { currencies, convertTwd, currencyCode, fxState, onFx, setCurrency, startFx } from "./fx.js?v=3";
 import { analyze, presetRange, taipeiDay } from "./overview.js?v=4";
 import { loadPlace, onPlace, placeState } from "./place.js?v=2";
-import { calendarState, loadCalendar, onCalendar, taipeiDay as calendarToday, upcomingHoliday } from "./calendar.js?v=1";
+import { calendarState, loadCalendar, onCalendar, taipeiDay as calendarToday, upcomingHoliday } from "./calendar.js?v=2";
 
 const page = document.body.dataset.page || "home";
 const slug = document.body.dataset.slug || new URLSearchParams(location.search).get("slug") || "";
@@ -76,24 +76,30 @@ function stickerPrice(product, qty = 1) {
   return `${currencyMarks[converted.code] || ""}${text}`;
 }
 
+function fxStamp(value) {
+  if (!value) return "";
+  return new Date(value).toLocaleString(lang === "en" ? "en-GB" : "zh-Hant", {
+    timeZone: "Asia/Taipei",
+    month: "numeric",
+    day: "numeric",
+    hour: "2-digit",
+    minute: "2-digit",
+    hour12: false,
+  });
+}
+
 function fxStatusText() {
   const snap = fxState();
-  const time = snap.updatedAt
-    ? new Date(snap.updatedAt).toLocaleString(lang === "en" ? "en-GB" : "zh-Hant", {
-      month: "numeric",
-      day: "numeric",
-      hour: "2-digit",
-      minute: "2-digit",
-      hour12: false,
-    })
-    : "";
-  if (snap.status === "error") {
-    return time
-      ? tx(`參考匯率沒有更新。顯示 ${time} 的匯率。`, `The reference rate could not be updated. Showing the ${time} rate.`)
-      : t("參考匯率沒有更新。");
+  const sourceTime = fxStamp(snap.updatedAt);
+  const fetchedTime = fxStamp(snap.fetchedAt);
+  if (snap.status === "stale" || snap.status === "error") {
+    if (sourceTime && fetchedTime) {
+      return `${t("參考匯率沒有更新，資料可能不是最新的。")} ${t("來源資料時間")} ${sourceTime} · ${t("最後讀取時間")} ${fetchedTime}`;
+    }
+    return t("參考匯率沒有更新。");
   }
-  if (!time || snap.status === "loading") return t("參考匯率更新中");
-  return tx(`即時參考匯率，更新於 ${time}`, `Reference rate, updated ${time}`);
+  if (!sourceTime || !fetchedTime || snap.status === "loading") return t("參考匯率更新中");
+  return `${t("來源資料時間")} ${sourceTime} · ${t("最後讀取時間")} ${fetchedTime}`;
 }
 
 function iconSearch() {
@@ -1002,7 +1008,7 @@ function holidayNoticeHtml() {
     <ul class="holiday-days">${lines}</ul>
     <p class="fine">${esc(t("付款確認後 1–3 個工作日出貨。"))}</p>
     <p class="fine">${esc(t("若今天確認付款，預計出貨日是"))} ${ship}.</p>
-    <p class="fine holiday-meta">${esc(t("資料來源"))}: ${esc(source)}${updated ? ` · ${esc(t("最後更新"))} ${esc(updated)}` : ""}</p>
+    <p class="fine holiday-meta">${esc(t("資料來源"))}: ${esc(source)}${updated ? ` · ${esc(t("最後讀取時間"))} ${esc(updated)}` : ""}</p>
   </aside>`;
 }
 
@@ -3964,7 +3970,7 @@ function boot() {
     renderMain();
     bindColorSwipes();
   });
-  startFx();
+  startFx(page);
   onPlace(() => refreshConsignment());
   onCalendar(() => paintHolidayNotice());
   document.body.insertAdjacentHTML("afterbegin", shell());

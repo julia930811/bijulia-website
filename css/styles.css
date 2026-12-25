@@ -1058,7 +1058,8 @@ h1, h2, h3, p { margin: 0; }
   text-transform: none;
   color: var(--ink-soft);
 }
-.fx-status.is-error { color: #8d3b3b; }
+.fx-status.is-error,
+.fx-status.is-stale { color: #8d3b3b; }
 .sort { font-size: 12px; letter-spacing: 0.12em; text-transform: uppercase; color: var(--ink-soft); }
 .sort select {
   margin-left: 8px;

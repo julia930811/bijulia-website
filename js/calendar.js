@@ -1,3 +1,6 @@
+const CACHE_KEY = "bijulia-calendar";
+const MAX_AGE_MS = 24 * 60 * 60 * 1000;
+
 const listeners = new Set();
 
 let state = {
@@ -87,10 +90,77 @@ export function upcomingHoliday(days, today = taipeiDay()) {
   };
 }
 
+function readCache() {
+  try {
+    const raw = JSON.parse(localStorage.getItem(CACHE_KEY) || "null");
+    if (!raw || !raw.fetchedAt || !Array.isArray(raw.days) || !raw.days.length) return null;
+    const fetched = Date.parse(raw.fetchedAt);
+    if (!Number.isFinite(fetched)) return null;
+    return {
+      fetchedAt: raw.fetchedAt,
+      source: raw.source || "",
+      sourceUrl: raw.sourceUrl || "",
+      days: raw.days,
+      age: Date.now() - fetched,
+    };
+  } catch {
+    return null;
+  }
+}
+
+function saveCache(next) {
+  try {
+    localStorage.setItem(CACHE_KEY, JSON.stringify({
+      fetchedAt: next.fetchedAt,
+      source: next.source,
+      sourceUrl: next.sourceUrl,
+      days: next.days,
+    }));
+  } catch {
+    /* the holiday list still applies for this visit */
+  }
+}
+
+function coversWindow(days, today = taipeiDay()) {
+  const list = Array.isArray(days) ? days : [];
+  const needed = [];
+  for (let i = 0; i <= 6; i += 1) needed.push(addDays(today, i));
+  const have = new Set(list.map((day) => day.date));
+  if (!needed.every((date) => have.has(date))) return false;
+  const workdays = list.filter((day) => day.date > today && !day.isHoliday);
+  return workdays.length >= 3;
+}
+
+function cacheReady(cache) {
+  return Boolean(cache && cache.age < MAX_AGE_MS && coversWindow(cache.days));
+}
+
+function applyCache(cache, status = "ready") {
+  state = {
+    status,
+    fetchedAt: cache.fetchedAt,
+    source: cache.source,
+    sourceUrl: cache.sourceUrl,
+    days: cache.days,
+  };
+  emit();
+  return state;
+}
+
 export async function loadCalendar() {
   if (pending) return pending;
-  if (state.status === "ready" && state.days.length) return state;
-  state = { status: "loading", fetchedAt: "", source: "", sourceUrl: "", days: [] };
+  const cached = readCache();
+  if (cacheReady(cached)) return applyCache(cached);
+  if (state.status === "ready" && cacheReady({ ...state, age: Date.now() - Date.parse(state.fetchedAt) })) {
+    return state;
+  }
+  state = {
+    status: "loading",
+    fetchedAt: cached ? cached.fetchedAt : "",
+    source: cached ? cached.source : "",
+    sourceUrl: cached ? cached.sourceUrl : "",
+    days: [],
+  };
   emit();
   pending = (async () => {
     try {
@@ -112,6 +182,7 @@ export async function loadCalendar() {
         sourceUrl: body.sourceUrl || "",
         days: body.days,
       };
+      saveCache(state);
       emit();
       return state;
     } catch {
